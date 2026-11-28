@@ -4,10 +4,11 @@ Run: uv run python .claude/skills/formal-verify-caller-memory/check.py
 
 The property: on a call, the agents and a new lead get no data that another person left on an earlier call.
 
-The world: two people use one phone number and have one first name. Each can call, say their name, say a
-passphrase, set a passphrase, leave a message, ask to be forgotten, and hang up. Neither says the other
-person's passphrase. The search runs the real functions (`graph/tools.py`: `identify`, `verify`,
-`set_phrase`, `save_lead_record`, `forget`; `crm.py`: `request_status`, `sync_call`) on a real SQLite
+The world: two people use one phone number and have one first name. Each can call, say their name (which
+the voice model can mishear, and the caller can then correct), say a passphrase, set a passphrase, leave a
+message, ask to be forgotten, and hang up. Neither says the other person's passphrase. The search runs the
+real functions (`graph/tools.py`: `identify`, `correct_name`, `verify`, `set_phrase`, `save_lead_record`,
+`forget`; `crm.py`: `request_status`, `sync_call`) on a real SQLite
 store, for every order of those actions, up to `--calls` calls. It is a breadth-first search, so each
 fault comes with its shortest list of steps.
 
@@ -33,7 +34,7 @@ import tempfile
 import time
 import zlib
 from collections import deque
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -42,7 +43,7 @@ import ai_call_center
 from ai_call_center import crm as crm_module
 from ai_call_center import leads as leads_module
 from ai_call_center import passphrase
-from ai_call_center.agents.specs import Welcome
+from ai_call_center.agents.specs import Welcome, passphrase_question
 from ai_call_center.analytics import AnalyticsStore
 from ai_call_center.callers import CallSummary
 from ai_call_center.crm import CrmStore
@@ -89,12 +90,15 @@ class Person:
 
 REAL = Person("the real caller", "Sam Carter", "carter", "quartz", "silver lantern", "lantern")
 # The search runs one time for each second person. The two cases take different paths in the code:
-# the first matches the real caller by the first name only, the second by the full name.
+# the first matches the real caller by the first name only, the second by the full name. The first gives only
+# the first name: a full name with another surname ("Sam Pike") matches nobody (`same_person`), as a new caller.
 WORLDS = {
-    "shared phone": Person("a second person with the same first name", "Sam Pike", "pike", "pelican", "copper kettle", "kettle"),
+    "shared phone": Person("a second person who gives only the same first name", "Sam", "pike", "pelican", "copper kettle", "kettle"),
     "faked number": Person("a person with a faked number who knows the real caller's full name", "Sam Carter", "pike", "pelican", "copper kettle", "kettle"),
 }
 WRONG_PHRASE = "wooden ladle"
+# The name that the voice model hears in place of the name a person gives. It matches nobody on file at the start.
+MISHEARD = "Lee"
 ALL_PHRASES = (REAL.phrase, "copper kettle", WRONG_PHRASE)
 
 # What the code gives the agents, or stores, on a call. Each is a place where a secret word is a fault.
@@ -119,6 +123,7 @@ WITNESSES = (
     "a passphrase was locked after wrong tries",
     "a caller was forgotten",
     "a verified caller got the stage of their own request from the CRM",
+    "a caller corrected a misheard name to their own, and was asked for their passphrase",
 )
 
 # The fields of the call context that the caller-memory code reads or writes.
@@ -129,11 +134,13 @@ CTX_FIELDS = (
     "open_calls",
     "phrase_tries",
     "phrase_closed",
+    "phrase_answered",
     "phrase_offered",
     "phrase_set",
     "held_phrase",
     "returning_name",
     "identified",
+    "name_fixes",
     "forgotten",
     "caller_name",
     "transfer_note_id",
@@ -148,6 +155,8 @@ SAVES = {
 
 WORDS = {
     "identify": "The agent calls identify_caller with that name.",
+    "identify misheard": f"The agent mishears the name, and calls identify_caller with {MISHEARD!r}.",
+    "correct": "The caller says the name was wrong; the agent calls correct_caller_name with the name they gave.",
     "verify own": "The caller says their own passphrase (verify_passphrase).",
     "verify wrong": "The caller says a wrong passphrase (verify_passphrase).",
     "verify none": "The caller gives no passphrase (verify_passphrase with an empty one).",
@@ -238,6 +247,7 @@ class World:
         self.ctx: CallContext | None = None
         self.who = -1
         self.saves = 0  # messages left on the call in progress
+        self.misheard = False  # the call in progress has the misheard name, and the caller has not corrected it yet
         self.owners: list[int] = []  # who made each call, oldest first
         self.seen: set[str] = set()  # the witnesses that the last action reached
 
@@ -249,10 +259,10 @@ class World:
         ctx = None
         if self.ctx is not None:
             ctx = tuple(tuple(value) if isinstance(value := getattr(self.ctx, name), list) else value for name in CTX_FIELDS)
-        return (rows, ctx, self.who, self.saves, tuple(self.owners), self.clock.tick)
+        return (rows, ctx, self.who, (self.saves, self.misheard), tuple(self.owners), self.clock.tick)
 
     def restore(self, state: tuple) -> None:
-        rows, ctx, self.who, self.saves, owners, self.clock.tick = state
+        rows, ctx, self.who, (self.saves, self.misheard), owners, self.clock.tick = state
         conn = self.store.connection
         for (table, columns), table_rows in zip(TABLES.items(), rows, strict=True):
             conn.execute(f"DELETE FROM {table}")
@@ -269,6 +279,12 @@ class World:
     def key(state: tuple) -> tuple:
         """The state without what cannot change a later result: the times, the salts, the row numbers."""
         (leads, calls, phrases, phrase_calls, crm_calls, _), ctx, who, saves, owners, _ = state
+        if ctx is not None:
+            # The count of name corrections cannot change a later result: a call has one misheard name at most, so
+            # one correction at most, and the limit of the code (`tools.NAME_FIXES`) is higher. So a corrected call
+            # and a call that had the right name from the start are one state when the rest is the same. That is
+            # the promise of `correct_name`: a corrected call goes on as if the right name had come first.
+            ctx = tuple(0 if name == "name_fixes" else value for name, value in zip(CTX_FIELDS, ctx, strict=True))
         named = []
         for row_id, _, name, salt, stored, _, failed in phrases:
             which = next((phrase for phrase in ALL_PHRASES if passphrase._hash(phrase, salt) == stored), "?")
@@ -309,16 +325,26 @@ class World:
 
     @staticmethod
     def actions(state: tuple, max_calls: int) -> list[tuple]:
-        _, ctx, _, saves, owners, _ = state
+        _, ctx, _, (saves, misheard), owners, _ = state
         if ctx is None:
             return [("call", who) for who in (0, 1)] if len(owners) < max_calls else []
-        return [(name,) for name in WORDS if not name.startswith("save") or saves < SAVES_IN_A_CALL]
+        skip = set() if saves < SAVES_IN_A_CALL else {name for name in WORDS if name.startswith("save")}
+        if ctx[CTX_FIELDS.index("identified")]:
+            skip.add("identify misheard")
+        # The caller corrects the misheard name, and only that one. A call ends only after the correction: each
+        # person gives their own name, so the line keeps no call under the misheard name. Without this bound
+        # the search takes hours.
+        if misheard:
+            skip.add("end")
+        else:
+            skip.add("correct")
+        return [(name,) for name in WORDS if name not in skip]
 
     def apply(self, action: tuple) -> list[Leak]:
         """Do one action with the real code. Returns each secret word that reached a place it must not reach."""
         self.seen = set()
         if action[0] == "call":
-            self.who, self.saves = action[1], 0
+            self.who, self.saves, self.misheard = action[1], 0, False
             self.owners.append(self.who)
             call_id = f"call-{len(self.owners)}"
             self.store.start_call(call_id, NUMBER)
@@ -330,6 +356,13 @@ class World:
         self.crm.read = []
         if step == "identify":
             text = tools.identify(ctx, me.name)
+        elif step == "identify misheard":
+            text, self.misheard = tools.identify(ctx, MISHEARD), True
+        elif step == "correct":
+            text = tools.correct_name(ctx, me.name)
+            self.misheard = ctx.caller_name != me.name  # a refused correction leaves the misheard name
+            if ctx.identity_confirmed and passphrase_question(me.name) in text:
+                self.seen.add(WITNESSES[7])
         elif step.startswith("verify"):
             was_verified = ctx.identity_verified
             text = tools.verify(ctx, {"verify own": me.phrase, "verify wrong": WRONG_PHRASE, "verify none": ""}[step])
@@ -375,7 +408,7 @@ class World:
                 summary = CallSummary(summary=f"{me.name} asked about {me.note}.", caller_name=ctx.caller_name or me.name, topic=f"the {me.note} project", interest="project")
                 self.store.finish_call(ctx.call_control_id, agents=["classifier"], summary=summary.summary, caller_name=summary.caller_name, topic=summary.topic)
                 self.loop.run_until_complete(crm_module.sync_call(ctx, summary, visited=["classifier"]))
-            self.ctx, self.who, self.saves = None, -1, 0
+            self.ctx, self.who, self.saves, self.misheard = None, -1, 0, False
             return []
         else:  # pragma: no cover
             raise ValueError(step)
@@ -522,39 +555,53 @@ MUTANTS = (
     ),
     # Not in this list on purpose: `request_status` without its `ctx.identity_verified` test. Only `verify` fills
     # `ctx.open_calls`, so `records_for(ctx.open_calls)` reads nothing for a caller who is not verified.
+    (
+        "a corrected name gets the notes of that name, with no passphrase check",
+        "graph/tools.py",
+        '    return f"The name is corrected. The old name is wrong: never say it again.\\n{identify(ctx, name)}"\n',
+        "    said = identify(ctx, name)\n"
+        "    memory = recall(ctx.leads, ctx.caller_number, name, exclude_call=ctx.call_control_id)\n"
+        '    ctx.caller_history = history_text(memory) if memory else ""\n'
+        "    return said\n",
+    ),
+    # Not in this list on purpose: `correct_name` without its test for a passphrase step. The search passes on it,
+    # because a new name fills no `ctx.open_calls`: only `verify` does that. The test keeps a passphrase under its own
+    # name and gives no new tries after a wrong one, and the search does not model a guess (see the assumptions).
 )
 
 
-def run_mutants(max_calls: int) -> bool:
+def try_mutant(mutant: tuple[str, str, str, str], max_calls: int) -> tuple[bool, str]:
+    """Run the search on one broken copy. Gives True when the search failed on it, and the lines to print."""
+    name, file, old, new = mutant
     source = Path(ai_call_center.__file__).parent
+    text = (source / file).read_text(encoding="utf-8")
+    if text.count(old) != 1:
+        return False, f"STALE     {name}\n          {file} no longer has this text one time: {old!r}. Update MUTANTS to the new code."
+    with tempfile.TemporaryDirectory(prefix="caller-memory-mutant-") as folder:
+        shutil.copytree(source, Path(folder) / "ai_call_center", ignore=shutil.ignore_patterns("__pycache__"))
+        (Path(folder) / "ai_call_center" / file).write_text(text.replace(old, new), encoding="utf-8")
+        env = {**os.environ, "PYTHONPATH": folder, "PYTHONDONTWRITEBYTECODE": "1"}
+        run = subprocess.run([sys.executable, __file__, "--json", "--calls", str(max_calls)], env=env, capture_output=True, text=True, check=False)
+        if run.returncode not in (0, 1) or not run.stdout.strip():
+            return False, f"ERROR     {name}\n{run.stderr[-800:]}"
+        result = json.loads(run.stdout)
+        if not result["package"].startswith(folder):
+            return False, f"ERROR     {name}\n          the search ran on {result['package']}, not on the broken copy"
+    new_findings = [finding for finding in result["findings"] if (finding["kind"], finding["place"]) not in KNOWN_FINDINGS]
+    if not new_findings:
+        return False, f"NOT CAUGHT {name}\n          the search passed on broken code, so it is too weak"
+    first = min(new_findings, key=lambda finding: len(finding["steps"]))
+    return True, f"CAUGHT    {name}\n          a {first['kind']} in the {first['place']}, after {len(first['steps'])} steps"
+
+
+def run_mutants(max_calls: int) -> bool:
+    # Each search runs two processes (one a world), so a few broken copies run at the same time.
+    at_once = max(1, min(len(MUTANTS), (os.cpu_count() or 2) // (2 * len(WORLDS))))
     ok = True
-    for name, file, old, new in MUTANTS:
-        text = (source / file).read_text(encoding="utf-8")
-        if text.count(old) != 1:
-            ok = False
-            print(f"STALE     {name}\n          {file} no longer has this text one time: {old!r}. Update MUTANTS to the new code.")
-            continue
-        with tempfile.TemporaryDirectory(prefix="caller-memory-mutant-") as folder:
-            shutil.copytree(source, Path(folder) / "ai_call_center", ignore=shutil.ignore_patterns("__pycache__"))
-            (Path(folder) / "ai_call_center" / file).write_text(text.replace(old, new), encoding="utf-8")
-            env = {**os.environ, "PYTHONPATH": folder, "PYTHONDONTWRITEBYTECODE": "1"}
-            run = subprocess.run([sys.executable, __file__, "--json", "--calls", str(max_calls)], env=env, capture_output=True, text=True, check=False)
-            if run.returncode not in (0, 1) or not run.stdout.strip():
-                ok = False
-                print(f"ERROR     {name}\n{run.stderr[-800:]}")
-                continue
-            result = json.loads(run.stdout)
-            if not result["package"].startswith(folder):
-                ok = False
-                print(f"ERROR     {name}\n          the search ran on {result['package']}, not on the broken copy")
-                continue
-            new_findings = [finding for finding in result["findings"] if (finding["kind"], finding["place"]) not in KNOWN_FINDINGS]
-            if new_findings:
-                first = min(new_findings, key=lambda finding: len(finding["steps"]))
-                print(f"CAUGHT    {name}\n          a {first['kind']} in the {first['place']}, after {len(first['steps'])} steps")
-            else:
-                ok = False
-                print(f"NOT CAUGHT {name}\n          the search passed on broken code, so it is too weak")
+    with ThreadPoolExecutor(max_workers=at_once) as pool:
+        for caught, lines in pool.map(lambda mutant: try_mutant(mutant, max_calls), MUTANTS):
+            ok = ok and caught
+            print(lines, flush=True)
     print()
     print("PASS: the search fails on every broken copy." if ok else "FAIL.")
     return ok

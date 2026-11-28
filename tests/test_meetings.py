@@ -428,6 +428,18 @@ def test_no_word_of_a_meeting_without_a_key():
     assert "wants to book a meeting with the owner" in on["contact"].role
 
 
+def test_the_contact_agent_offers_a_meeting_once_to_a_caller_with_a_project():
+    """On 2026-11-28 a caller had a project, a start date, and a size. The contact agent saved the message and never offered a meeting."""
+    profile = Profile(summary="S", full="# Summary\nS")
+    on = build_specs(profile, owner_name=OWNER, booking=True)["contact"].instructions
+    off = build_specs(profile, owner_name=OWNER)["contact"].instructions
+    assert "Make that offer yourself when the caller has a real project or a role in mind. Offer it one time on the call" in on
+    assert 'right after the save_lead result: say that Test has their message, then, in place of asking if there is anything else, ask: "Would you like to book a short call with Test to talk it through?"' in on
+    assert "make the meeting offer after that" in on  # the passphrase offer of the save_lead result comes first
+    assert "If the caller says no, do not push and do not offer it again" in on
+    assert "talk it through" not in off and "offer it again" not in off  # with no booking, the prompt is as before
+
+
 # --- the Cal.com client, against fake HTTP answers ---
 
 EVENT_TYPES = {"status": "success", "data": [{"id": 11, "slug": "30min", "lengthInMinutes": 30}, {"id": 12, "slug": "15min", "lengthInMinutes": 15}]}

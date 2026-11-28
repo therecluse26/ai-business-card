@@ -46,6 +46,7 @@ class CallContext:
     open_calls: list[str] = field(default_factory=list)  # the ids of the earlier calls that the caller's passphrase opens
     phrase_tries: int = 0  # passphrase tries on this call
     phrase_closed: bool = False  # the caller gave no passphrase, or a wrong one two times: no more check on this call
+    phrase_answered: bool = False  # the caller said a passphrase to check, or skipped the check; the name can no longer be corrected
     phrase_offer: bool = True  # the agent may offer a passphrase at the start and after a saved message (CALLER_PASSPHRASE_OFFER)
     phrase_offered: bool = False  # the offer was made on this call
     phrase_set: bool = False  # the caller set a passphrase on this call
@@ -53,6 +54,7 @@ class CallContext:
     spoken_phrases: list[str] = field(default_factory=list)  # each passphrase said on this call; removed from a public text
     returning_name: str = ""  # the matched earlier caller's name; only this person's details are reused
     identified: bool = False  # identify_caller has run on this call (with a name or without one)
+    name_fixes: int = 0  # how many times the caller corrected the name on this call (correct_caller_name)
     welcome: Welcome | None = None  # the words after the caller says who they are; None = no fixed words
     forgotten: bool = False  # the caller asked to be forgotten: nothing about this call is kept
     earlier_calls: int = 0  # finished calls from this number before this one, for the lead email

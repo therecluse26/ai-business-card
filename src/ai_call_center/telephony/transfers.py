@@ -82,11 +82,13 @@ class Snapshot:
     identity_verified: bool = False  # see `CallContext.identity_verified`
     open_calls: list[str] = field(default_factory=list)  # see `CallContext.open_calls`
     phrase_closed: bool = False  # see `CallContext.phrase_closed`
+    phrase_answered: bool = False  # see `CallContext.phrase_answered`
     phrase_offered: bool = False  # see `CallContext.phrase_offered`
     phrase_set: bool = False  # see `CallContext.phrase_set`
     spoken_phrases: list[str] = field(default_factory=list)  # see `CallContext.spoken_phrases`
     caller_name: str = ""
     identified: bool = False  # identify_caller has run; see `CallContext.identified`
+    name_fixes: int = 0  # see `CallContext.name_fixes`
     returning_name: str = ""  # see `CallContext.returning_name`
     forgotten: bool = False  # see `CallContext.forgotten`
     reason: str = ""  # set on resume: "no_answer" or "failed" (a transfer), or "provider_failed"

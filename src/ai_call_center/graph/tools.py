@@ -78,7 +78,10 @@ def identify(ctx: CallContext, name: str) -> str:
     name = " ".join(name.split())
     if ctx.identified:
         who = f" as {ctx.caller_name}" if ctx.caller_name else ""
-        return f"The caller is already identified{who}. Do not call identify_caller again, and do not ask for their name. Answer what they last said."
+        return (
+            f"The caller is already identified{who}. Do not call identify_caller again, and do not ask for their name. "
+            "If the caller says that name is wrong, call correct_caller_name with the right name. Otherwise answer what they last said."
+        )
     ctx.identified = True
     welcome = ctx.welcome
     if not name:
@@ -114,6 +117,37 @@ def identify(ctx: CallContext, name: str) -> str:
     return f"{say}\n{_start_asked(RETURNING_QUESTION) if offer else ''}{NO_NOTES}\n{SETTLED}"
 
 
+NAME_FIXES = 3  # how many times a caller can correct their name on one call
+
+
+def correct_name(ctx: CallContext, name: str) -> str:
+    """The caller said that the name given to identify_caller was wrong: the voice model misheard it.
+    The call goes on as if the right name had come first. Each field that `identify` sets goes back to
+    its start value, and `identify` runs again with the right name: the same words, the same passphrase step.
+
+    Only before a passphrase step. Once the caller said a passphrase, skipped the check, or set a passphrase
+    on this call, the name stays. So a new name gives no new tries and no way around the check, and a
+    passphrase is never kept under a name other than the one it was checked or set with.
+    Shared by text and voice modes."""
+    name = " ".join(name.split())
+    if not ctx.identified:
+        return identify(ctx, name)
+    if not name:
+        return "Not changed: no name was given. Call correct_caller_name only with the name the caller just said."
+    if ctx.forgotten or ctx.identity_verified or ctx.phrase_answered or ctx.phrase_set:
+        return (
+            "Not changed: after a passphrase step on this call, the name stays as it is. "
+            "Say sorry for the mix-up in a few words, and answer what the caller last said. Do not call correct_caller_name again."
+        )
+    if ctx.name_fixes >= NAME_FIXES:
+        return "Not changed: the name was corrected too many times on this call. Answer what the caller last said. Do not call correct_caller_name again."
+    ctx.name_fixes += 1
+    ctx.identified, ctx.caller_name, ctx.identity_confirmed, ctx.returning_name, ctx.phrase_closed = False, "", False, "", False
+    ctx.held_phrase = ""  # a passphrase read back under the old name is not kept under the new one
+    log.info("call %s: the caller corrected their name (%d of %d)", ctx.call_control_id, ctx.name_fixes, NAME_FIXES)
+    return f"The name is corrected. The old name is wrong: never say it again.\n{identify(ctx, name)}"
+
+
 def verify(ctx: CallContext, phrase: str) -> str:
     """The caller said the passphrase, or said that they have none to give. Code compares it; only after a
     match does the agent get that person's notes. Shared by text and voice modes."""
@@ -126,6 +160,7 @@ def verify(ctx: CallContext, phrase: str) -> str:
     on_file = store.find(ctx.caller_number, name) if known else None
     if on_file is None or on_file.locked or ctx.phrase_closed:
         return "There is no passphrase to check on this call. Do not ask for one. Answer what the caller last said."
+    ctx.phrase_answered = True  # a check or a skip: from here the name stays (correct_name)
     if not plain(phrase):
         ctx.phrase_closed = True
         return f"{_say(PASSPHRASE_SKIPPED)}\n{PHRASE_CLOSED}"
@@ -460,6 +495,16 @@ def identify_caller(name: str, runtime: ToolRuntime[CallContext, CallState]) -> 
         name: The name the caller just gave, as you heard it. Empty when they gave no name.
     """
     return identify(runtime.context, name)
+
+
+@tool
+def correct_caller_name(name: str, runtime: ToolRuntime[CallContext, CallState]) -> str:
+    """Correct the caller's name, only when the caller says the name you used or passed to identify_caller is wrong, for example "No, my name is ...". Code checks the right name as if it had come first. The result gives the exact words to say next.
+
+    Args:
+        name: The right name, as the caller just said it.
+    """
+    return correct_name(runtime.context, name)
 
 
 @tool

@@ -209,6 +209,17 @@ async def test_identify_caller_runs_in_the_graph(make_graph, ctx, config, leads)
     assert "Welcome Steve back" in tool_msg.content and "Acme Roofing" not in tool_msg.content and ctx.identity_confirmed
 
 
+async def test_a_misheard_name_is_corrected_in_the_graph(make_graph, ctx, config, leads):
+    _lead(leads)
+    model = scripted(tool_call("identify_caller", name="Lee"), "Nice to meet you, Lee.", tool_call("correct_caller_name", name="Steve"), "Welcome back, Steve.")
+    graph = make_graph(model)
+    await graph.ainvoke({"messages": [HumanMessage("It's Steve.")]}, config=config, context=ctx)
+    result = await graph.ainvoke({"messages": [HumanMessage("No, I said my name is Steve.")]}, config=config, context=ctx)
+    tool_msg = [m for m in result["messages"] if isinstance(m, ToolMessage)][-1]
+    assert tool_msg.content.startswith("The name is corrected.") and "Welcome Steve back" in tool_msg.content and "Acme Roofing" not in tool_msg.content
+    assert ctx.caller_name == "Steve" and ctx.identity_confirmed and ctx.name_fixes == 1
+
+
 # --- forget me ---
 
 
