@@ -91,6 +91,7 @@ from ai_call_center.graph.tools import (
     SAVE_NOW,
     asked_for_the_owner,
     confirmed_the_message,
+    correct_name,
     describe_call,
     file_report,
     forget,
@@ -804,12 +805,14 @@ class CallSession:
             identity_verified=bool(resume and resume.identity_verified),
             open_calls=list(resume.open_calls) if resume else [],
             phrase_closed=bool(resume and resume.phrase_closed),
+            phrase_answered=bool(resume and resume.phrase_answered),
             phrase_offered=bool(resume and resume.phrase_offered),
             phrase_set=bool(resume and resume.phrase_set),
             spoken_phrases=list(resume.spoken_phrases) if resume else [],
             phrase_offer=self.settings.caller_passphrase_offer,
             returning_name=resume.returning_name if resume else "",
             identified=bool(resume and resume.identified),
+            name_fixes=resume.name_fixes if resume else 0,
             forgotten=bool(resume and resume.forgotten),
             welcome=Welcome(
                 owner=self.settings.owner_name,
@@ -894,11 +897,13 @@ class CallSession:
                     "identity_verified": ctx.identity_verified,
                     "open_calls": list(ctx.open_calls),
                     "phrase_closed": ctx.phrase_closed,
+                    "phrase_answered": ctx.phrase_answered,
                     "phrase_offered": ctx.phrase_offered,
                     "phrase_set": ctx.phrase_set,
                     "spoken_phrases": list(ctx.spoken_phrases),
                     "caller_name": ctx.caller_name,
                     "identified": ctx.identified,
+                    "name_fixes": ctx.name_fixes,
                     "returning_name": ctx.returning_name,
                     "forgotten": ctx.forgotten,
                     "failovers": resume.failovers if resume else 0,
@@ -1154,6 +1159,12 @@ class CallSession:
             log.info("call %s: caller identified (name given: %s, earlier caller: %s)", self.call_control_id, bool(ctx.caller_name), ctx.identity_confirmed)
             await params.result_callback(result)
 
+        async def on_correct_caller_name(params: FunctionCallParams) -> None:
+            # The caller said the name was misheard. Code runs the identify step again with the right name.
+            result = correct_name(ctx, str(params.arguments.get("name") or ""))
+            log.info("call %s: name correction (corrections: %d, earlier caller: %s)", self.call_control_id, ctx.name_fixes, ctx.identity_confirmed)
+            await params.result_callback(result)
+
         async def on_verify_passphrase(params: FunctionCallParams) -> None:
             # Code compares the passphrase. Only after a match do the notes from earlier calls enter the conversation.
             result = verify(ctx, str(params.arguments.get("passphrase") or ""))
@@ -1309,6 +1320,7 @@ class CallSession:
         for vl in legs.values():  # any service can become active, so each one knows every tool
             vl.service.register_function("save_lead", respelled(on_save_lead))
             vl.service.register_function("identify_caller", respelled(on_identify_caller))
+            vl.service.register_function("correct_caller_name", respelled(on_correct_caller_name))
             vl.service.register_function("verify_passphrase", respelled(on_verify_passphrase))
             vl.service.register_function("set_passphrase", respelled(on_set_passphrase))
             vl.service.register_function("file_feedback", respelled(on_file_feedback))

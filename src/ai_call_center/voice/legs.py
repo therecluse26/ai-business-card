@@ -22,7 +22,7 @@ import json
 import logging
 import time
 
-from google.genai.types import EndSensitivity, LiveServerContent, LiveServerMessage, StartSensitivity
+from google.genai.types import AudioTranscriptionConfig, EndSensitivity, LiveConnectConfig, LiveServerContent, LiveServerMessage, StartSensitivity
 from pipecat.adapters.llm.schemas.tools_schema import ToolsSchema
 from pipecat.frames.frames import (
     FunctionCallResultFrame,
@@ -154,7 +154,8 @@ def build_openai_realtime(spec: AgentSpec, *, instructions: str, settings: Setti
             session_properties=SessionProperties(
                 audio=AudioConfiguration(
                     input=AudioInput(
-                        transcription=InputAudioTranscription(language="en"),  # without it, a short "yeah" came back as Japanese
+                        # Without a language, a short "yeah" came back as Japanese.
+                        transcription=InputAudioTranscription(language=settings.voice_language_only),
                         turn_detection=turn_detection(settings),
                         noise_reduction=noise_reduction(settings),
                     ),
@@ -182,7 +183,7 @@ RECORDING_SLACK_SECS = 0.3  # a recording still counts as playing this long afte
 
 
 class HandoffGeminiLive(GeminiLiveLLMService):
-    """Gemini Live, with two changes.
+    """Gemini Live, with three changes.
 
     1. A tool result marked `run_llm=False` is not sent to Gemini. Our handoff tools return such a
        result, because the next agent answers, not this one. Gemini answers every tool result it
@@ -190,12 +191,22 @@ class HandoffGeminiLive(GeminiLiveLLMService):
        Without the result the model waits, silent, until we reset its session.
     2. It can play a stored recording as its own turn (`play_recording`, for the stored greeting),
        and its session can be seeded with the call so far without an answer (`seed_without_answer`).
+    3. The caller's speech is transcribed in one language (`hears`). Pipecat's `language` setting is
+       only the language the agent speaks: it sends the transcription config with no language, and
+       Gemini then guesses the language of each turn.
     """
 
-    def __init__(self, *args, **kwargs) -> None:
+    def __init__(self, *args, hears: str = "", **kwargs) -> None:
         super().__init__(*args, **kwargs)
+        self.hears = hears  # a BCP-47 code for the caller's speech; "" = Gemini guesses it
         self.quiet_seed = False  # the next seed of a new session asks for no answer; see seed_without_answer
         self._recording_ends = 0.0  # monotonic time when a stored recording that plays now ends; 0.0 when none plays
+
+    async def _connection_task_handler(self, config: LiveConnectConfig) -> None:
+        # Pipecat builds the whole config in `_connect`, and every new session (a reconnect too) opens here.
+        if self.hears:
+            config.input_audio_transcription = AudioTranscriptionConfig(language_codes=[self.hears])
+        await super()._connection_task_handler(config)
 
     async def play_recording(self, audio: bytes, sample_rate: int, text: str) -> None:
         """Push a recording down the pipeline as this agent's turn, in the frames of a model answer.
@@ -275,10 +286,12 @@ def build_gemini_live(spec: AgentSpec, *, instructions: str, settings: Settings,
     return HandoffGeminiLive(
         api_key=settings.google_api_key.get_secret_value(),
         tools=tools,
+        hears=settings.voice_language,
         settings=GeminiLiveLLMService.Settings(
             model=settings.gemini_live_model,
             system_instruction=instructions,
             voice=spec.voice or default_voice(spec.name, "gemini_live"),
+            language=settings.voice_language,  # the language the agent speaks
             vad=gemini_vad(settings),
         ),
     )
