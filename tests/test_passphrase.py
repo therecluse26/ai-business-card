@@ -8,7 +8,7 @@ import pytest
 
 from ai_call_center.callers import UNKNOWN_NUMBERS
 from ai_call_center.graph.state import CallContext
-from ai_call_center.graph.tools import forget, identify, save_lead_record, set_phrase, verify
+from ai_call_center.graph.tools import NAME_FIXES, correct_name, forget, identify, save_lead_record, set_phrase, verify
 from ai_call_center.passphrase import LOCK_AT, PhraseStore, masked, private_words, sound_key, usable
 
 OLD, FIRST = "2026-11-01T15:00:00+00:00", "2026-11-10T15:00:00+00:00"
@@ -277,3 +277,81 @@ async def test_no_ask_at_the_start_without_a_name_from_a_hidden_number_or_with_t
     assert PASSPHRASE_START in identify(skipped, "Sam Lee")
     result, _ = await save_lead_record(skipped, name="Sam Lee", need="A question.")
     assert "remember your details" in result  # a caller who skipped it at the start hears the offer again after a message
+
+
+# --- a misheard name (correct_caller_name) ---
+
+# The fields that `identify` sets, and the ones that the notes and the passphrase check depend on.
+IDENTITY = ("identified", "caller_name", "identity_confirmed", "returning_name", "phrase_closed", "identity_verified", "open_calls", "caller_history", "held_phrase")
+
+
+def _identity(ctx: CallContext) -> dict:
+    return {name: getattr(ctx, name) for name in IDENTITY}
+
+
+@pytest.mark.parametrize("right", ["Dana", "Dana Reyes", "Maria"])
+@pytest.mark.parametrize("misheard", ["Lee", "Dana"])  # a new name, and the name of an earlier caller with a passphrase
+def test_a_corrected_name_goes_on_as_if_it_had_come_first(dana, misheard, right):
+    """On 2026-11-28 the voice model heard a wrong name, and the line kept it: identify_caller runs once a call."""
+    identify(dana, misheard)  # the voice model misheard the name
+    result = correct_name(dana, right)
+    first = _next_call(dana, "call-right-first")
+    expected = identify(first, right)
+    assert result == f"The name is corrected. The old name is wrong: never say it again.\n{expected}"
+    assert _identity(dana) == _identity(first) and dana.name_fixes == 1
+    assert "booking" not in result and "merger" not in result and dana.caller_history == ""  # no notes before the passphrase
+
+
+def test_a_correction_to_an_earlier_callers_name_needs_her_passphrase_for_the_notes(dana):
+    identify(dana, "Lee")
+    assert "may I have the short passphrase" in correct_name(dana, "Dana")
+    assert not dana.identity_verified and dana.caller_history == ""
+    assert "booking app for a clinic" in verify(dana, "purple lantern") and dana.identity_verified
+
+
+@pytest.mark.parametrize("step", ["right", "wrong", "skip", "set", "forget"])
+def test_the_name_stays_after_a_passphrase_step(dana, step):
+    """A new name must give no new tries, no way around the check, and no passphrase under another name."""
+    if step == "set":
+        identify(dana, "Maria")
+        _set(dana, "amber kettle")
+    else:
+        identify(dana, "Dana")
+        steps = {"right": lambda: verify(dana, "purple lantern"), "wrong": lambda: verify(dana, "green lantern"), "skip": lambda: verify(dana, ""), "forget": lambda: forget(dana)}
+        steps[step]()
+    before = _identity(dana)
+    result = correct_name(dana, "Dana Whitfield")
+    assert result.startswith("Not changed: after a passphrase step on this call, the name stays as it is.")
+    assert _identity(dana) == before and dana.name_fixes == 0
+
+
+def test_a_passphrase_read_back_under_the_misheard_name_is_not_kept_under_the_right_one(dana):
+    identify(dana, "Lee")  # a new caller: asked to set a passphrase at the start
+    set_phrase(dana, "amber kettle")
+    assert dana.held_phrase
+    correct_name(dana, "Maria")
+    assert dana.held_phrase == "" and not dana.phrase_set
+    assert "I heard: amber kettle" in set_phrase(dana, "amber kettle")  # the read-back starts again under the right name
+    set_phrase(dana, "amber kettle")
+    assert PhraseStore(dana.leads.connection).find(dana.caller_number, "Maria") is not None
+    assert PhraseStore(dana.leads.connection).find(dana.caller_number, "Lee") is None
+
+
+def test_a_name_can_be_corrected_a_few_times_only(dana):
+    identify(dana, "Lee")
+    for name in ("Leah", "Lena", "Maria"):
+        assert correct_name(dana, name).startswith("The name is corrected.")
+    assert dana.name_fixes == NAME_FIXES == 3
+    assert correct_name(dana, "Dana").startswith("Not changed: the name was corrected too many times")
+    assert dana.caller_name == "Maria" and not dana.identity_confirmed
+    assert correct_name(dana, "  ").startswith("Not changed: no name was given.")
+
+
+def test_a_correction_before_identify_is_the_identify_step(dana):
+    assert correct_name(dana, "Dana") == identify(_next_call(dana, "call-other"), "Dana")
+    assert dana.identified and dana.name_fixes == 0
+
+
+def test_a_second_identify_points_the_agent_to_the_correction(dana):
+    identify(dana, "Lee")
+    assert "If the caller says that name is wrong, call correct_caller_name with the right name." in identify(dana, "Dana")

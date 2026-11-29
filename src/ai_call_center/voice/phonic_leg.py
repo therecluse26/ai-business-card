@@ -252,9 +252,12 @@ def phonic_tool_output(result: Any) -> Any:
     return result
 
 
-def phonic_config(*, instructions: str, voice: str, audio_format: tuple[str, str], turn_taking: str, model: str = "", tools: list[dict] | None = None) -> ConfigPayload:
+def phonic_config(
+    *, instructions: str, voice: str, audio_format: tuple[str, str], turn_taking: str, model: str = "", language: str = "", tools: list[dict] | None = None
+) -> ConfigPayload:
     """The config that opens a conversation. Phonic's own tools (keypad, transfer, end of call) are
-    left out: our graph has its own. No-input pokes are off, and so is the voicemail check."""
+    left out: our graph has its own. No-input pokes are off, and so is the voicemail check.
+    `language`: the ISO 639-1 code that Phonic hears and speaks ("en"); "" = Phonic's default."""
     options: dict[str, Any] = {
         "system_prompt": instructions,
         "voice_id": voice,
@@ -267,6 +270,8 @@ def phonic_config(*, instructions: str, voice: str, audio_format: tuple[str, str
     }
     if model:
         options["model"] = model
+    if language:
+        options["default_language"] = language
     return ConfigPayload(**options)
 
 
@@ -328,6 +333,7 @@ class PhonicLLMService(LLMService):
         tools: ToolsSchema | None = None,
         model: str = "",
         turn_taking: str = "standard",
+        language: str = "",
         connect: Callable[[], AbstractAsyncContextManager] | None = None,
         **kwargs,
     ) -> None:
@@ -352,6 +358,7 @@ class PhonicLLMService(LLMService):
         self._phonic_tools = phonic_tools(tools)
         self._model = model
         self._turn_taking = turn_taking
+        self._language = language
         self._connect_factory = connect or self._sdk_connect
         self._in_format = self._out_format = ""
         self._out_rate = 0
@@ -462,6 +469,7 @@ class PhonicLLMService(LLMService):
             audio_format=(self._in_format, self._out_format),
             turn_taking=self._turn_taking,
             model=self._model,
+            language=self._language,
             tools=self._phonic_tools,
         )
 
@@ -801,4 +809,5 @@ def build_phonic(spec: AgentSpec, *, instructions: str, settings: Settings, tool
         tools=tools,
         model=settings.phonic_model,
         turn_taking=settings.phonic_turn_taking,
+        language=settings.voice_language_only,
     )

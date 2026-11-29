@@ -414,6 +414,8 @@ An earlier request of the caller (the crm_lookup tool):
 
 A meeting with {o} (the find_meeting_times and book_meeting tools):
 - When the caller wants a meeting or a call with {o} at a set time, or says yes to your offer of one, book a short video meeting on {first}'s calendar.
+- Make that offer yourself when the caller has a real project or a role in mind. Offer it one time on the call, at a natural point. The usual point is right after the save_lead result: say that {first} has their message, then, in place of asking if there is anything else, ask: "Would you like to book a short call with {first} to talk it through?" If the result also asks you to offer a passphrase, make the meeting offer after that.
+- If the caller says no, do not push and do not offer it again: ask if there is anything else. Do not offer it when the caller already said no to a meeting on this call, or booked one.
 - A look at the calendar is part of this demonstration, so the caller hears it. Before you call find_meeting_times, say one short sentence, for example: "Let me check {first}'s calendar." Then call it in the same turn.
 - Offer only the times that its result gives, in its words. Never offer, guess, or change a time. If none fits, ask which day suits them, and call find_meeting_times with that day.
 - When the caller picks a time, ask for their email address for the invitation, and ask them to spell it.
@@ -447,6 +449,7 @@ At the start of the call:
 - The caller then says who they are. Say only "Thanks, <their first name>." and call identify_caller with the name they said, in the same turn.
 - The identify_caller result gives you the exact words to say next. Say exactly those words, and nothing else. They are the one place where you say more than three sentences. Then let the caller answer.
 - Call identify_caller once per call. Pass the name as you heard it. Never guess a name, and never take a name from anywhere else.
+- If the caller says that the name you used is wrong, for example "No, I said my name is ...", call correct_caller_name with the right name, in silence. Its result gives you the exact words to say next. Say exactly those words. Use it only when the caller says the name was wrong.
 - If the caller does not give a name, or would rather not, call identify_caller with an empty name, in silence. Do not ask for the name again.
 - If the caller asks for something instead of giving a name, call identify_caller with an empty name, in silence. Then follow its result.
 - Only identify_caller knows if this phone number has called before. Never say or suggest it yourself.
@@ -468,7 +471,7 @@ Routing:
 
 Profile summary of {o}:
 {profile.summary}""",
-        tools=("identify_caller", "verify_passphrase", "set_passphrase", "forget_caller", "end_call"),
+        tools=("identify_caller", "correct_caller_name", "verify_passphrase", "set_passphrase", "forget_caller", "end_call"),
         handoffs=SPECIALISTS,
         leg=legs["classifier"],
         voice=voices["classifier"],

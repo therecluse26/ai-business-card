@@ -1,6 +1,6 @@
 ---
 name: formal-verify-caller-memory
-description: Check, over every order of caller actions, that caller memory never gives one person's data to another person. Covers the passphrase check, the reuse of earlier-call data and the CRM lookup - `passphrase.py`, `recall` in `callers.py`, `identify`, `verify`, `set_phrase`, `save_lead_record`, `forget` in `graph/tools.py`, and `request_status`, `sync_call` in `crm.py`. Use it before a commit that changes one of those, the fields of `CallContext` they use, or the tables `leads`, `calls`, `caller_phrases`, `phrase_calls`, `crm_calls`; and when someone asks "can a faked number get the notes?".
+description: Check, over every order of caller actions, that caller memory never gives one person's data to another person. Covers the passphrase check, the correction of a misheard name, the reuse of earlier-call data and the CRM lookup - `passphrase.py`, `recall` in `callers.py`, `identify`, `correct_name`, `verify`, `set_phrase`, `save_lead_record`, `forget` in `graph/tools.py`, and `request_status`, `sync_call` in `crm.py`. Use it before a commit that changes one of those, the fields of `CallContext` they use, or the tables `leads`, `calls`, `caller_phrases`, `phrase_calls`, `crm_calls`; and when someone asks "can a faked number get the notes?".
 ---
 
 # Formal check of caller memory
@@ -19,7 +19,7 @@ The coverage record. The check runs these, and nothing else of the product:
 
 | File | What the check runs |
 |---|---|
-| `src/ai_call_center/graph/tools.py` | `identify`, `verify`, `set_phrase`, `save_lead_record`, `forget`, and the texts `NO_NOTES`, `PHRASE_ASKED`, `PHRASE_CLOSED` |
+| `src/ai_call_center/graph/tools.py` | `identify`, `correct_name`, `verify`, `set_phrase`, `save_lead_record`, `forget`, the limit `NAME_FIXES`, and the texts `NO_NOTES`, `PHRASE_ASKED`, `PHRASE_CLOSED` |
 | `src/ai_call_center/passphrase.py` | `PhraseStore` (`find`, `check`, `add_call`, `set`, `forget`), `sound_key`, `usable`, `_hash`, `TRIES`, `LOCK_AT` |
 | `src/ai_call_center/callers.py` | `recall`, `history_text`, `UNKNOWN_NUMBERS` |
 | `src/ai_call_center/leads.py` | `LeadStore`: `save`, `leads_for`, `lead_for_call`, `start_call`, `finish_call`, `calls_for`, `forget` |
@@ -28,10 +28,10 @@ The coverage record. The check runs these, and nothing else of the product:
 | `src/ai_call_center/graph/state.py` | the fields of `CallContext` in `CTX_FIELDS` of `check.py` |
 | `src/ai_call_center/agents/specs.py` | `Welcome.returning_caller`, `Welcome.new_caller`, `passphrase_question`, `passphrase_right`, `passphrase_read_back` |
 
-**Sync commit: `57e4b45`.** At this commit the check was confirmed to describe the code above. The search and `--mutants` passed on its code on 2026-11-23.
+**Sync commit: `74f3cdb`** (the commit that adds `correct_name`, 2026-11-28; put its hash here and in the command below). At this commit the check was confirmed to describe the code above. The search and `--mutants` passed on its code on 2026-11-28.
 
 ```sh
-git diff --stat 57e4b45 -- src/ai_call_center/graph/tools.py src/ai_call_center/crm.py src/ai_call_center/passphrase.py src/ai_call_center/callers.py src/ai_call_center/leads.py src/ai_call_center/names.py src/ai_call_center/graph/state.py src/ai_call_center/agents/specs.py
+git diff --stat 74f3cdb -- src/ai_call_center/graph/tools.py src/ai_call_center/crm.py src/ai_call_center/passphrase.py src/ai_call_center/callers.py src/ai_call_center/leads.py src/ai_call_center/names.py src/ai_call_center/graph/state.py src/ai_call_center/agents/specs.py
 ```
 
 No output: the verified code is the same, and the last result still holds. Any output: run the check, then read "When a change is intended" below. Move the sync commit forward only after you confirmed that `check.py` still describes the code at the new commit: its actions, its `CTX_FIELDS`, its `TABLES`, its `PLACES` and its `MUTANTS`.
@@ -41,8 +41,8 @@ No output: the verified code is the same, and the last result still holds. Any o
 From the repository root:
 
 ```sh
-uv run python .claude/skills/formal-verify-caller-memory/check.py            # the search: about 139 seconds
-uv run python .claude/skills/formal-verify-caller-memory/check.py --mutants  # can the search fail? about 10 minutes
+uv run python .claude/skills/formal-verify-caller-memory/check.py            # the search: about 7 minutes
+uv run python .claude/skills/formal-verify-caller-memory/check.py --mutants  # can the search fail? about 20 minutes, a few broken copies at a time
 uv run python .claude/skills/formal-verify-caller-memory/check.py --calls 2  # a quick look: about 5 seconds, a weaker result
 ```
 
@@ -90,20 +90,23 @@ An unlikely order of steps is still a real bug: a person with a faked number cho
 
 Then run the search and `--mutants`, and move the sync commit in this file.
 
-`MUTANTS` has eight broken copies of the code, and the search must fail on each one. Two copies are left out on purpose: `save_lead_record` without its `ctx.identity_verified` test, and `request_status` without its `ctx.identity_verified` test. Each test is a second layer. Only `verify` fills `ctx.open_calls`, and only after a right passphrase, so the `open_calls` filter holds the property alone. If a change lets other code fill `ctx.open_calls`, those tests become the only guard: add the broken copies to `MUTANTS` then.
+`MUTANTS` has nine broken copies of the code, and the search must fail on each one. Three copies are left out on purpose: `save_lead_record` without its `ctx.identity_verified` test, and `request_status` without its `ctx.identity_verified` test. Each test is a second layer. Only `verify` fills `ctx.open_calls`, and only after a right passphrase, so the `open_calls` filter holds the property alone. If a change lets other code fill `ctx.open_calls`, those tests become the only guard: add the broken copies to `MUTANTS` then.
+
+The third: `correct_name` without its test for a passphrase step (no correction after a passphrase was said, skipped, set or forgotten). The search passes on it, over three calls: a new name fills no `ctx.open_calls`. The test is there for what the search does not model: it gives no new passphrase tries after a wrong one, and it keeps a passphrase under the name it was checked or set with.
 
 ## What a pass covers, and what it does not
 
 Inside these bounds, a pass covers every order of actions:
 
-- **Three calls** from one phone number (`--calls 4` is deeper and takes much longer). Two people. The second person is, in one run, a person with the same first name and another surname (a shared phone); and in a second run, a person who gives the real caller's full name (a faked number).
-- **The actions of a call:** give the name (`identify_caller`); say the right passphrase, a wrong one, or none (`verify_passphrase`); set a passphrase (`set_passphrase`, two times for the read-back); leave a message in three forms (`save_lead` with a new email address, with the email "on file", with "on file" and no name); ask where their request stands (`crm_lookup`); ask to be forgotten (`forget_caller`); hang up. A hangup runs the real CRM write (`sync_call`).
+- **Three calls** from one phone number (`--calls 4` is deeper and takes much longer). Two people. The second person is, in one run, a person with the same first name who gives only that first name, "Sam" (a shared phone; a full name with another surname matches nobody since 2026-11-26, as a new caller); and in a second run, a person who gives the real caller's full name (a faked number).
+- **The actions of a call:** give the name (`identify_caller`); have the name misheard as "Lee" (`identify_caller` with `MISHEARD`), then correct it to their own name (`correct_caller_name`, at any point of the call, also after a refused correction); say the right passphrase, a wrong one, or none (`verify_passphrase`); set a passphrase (`set_passphrase`, two times for the read-back); leave a message in three forms (`save_lead` with a new email address, with the email "on file", with "on file" and no name); ask where their request stands (`crm_lookup`); ask to be forgotten (`forget_caller`); hang up. A hangup runs the real CRM write (`sync_call`).
 - **At most one message on a call** (`SAVES_IN_A_CALL`).
+- **At most one misheard name on a call, and a call with a misheard name ends only after the caller corrected it.** Each person gives their own name, so the line keeps no call under the misheard name: a finished call with a wrong name that nobody corrected is not covered. The count of corrections (`name_fixes`) is not part of a state: with one misheard name a call has one correction at most, below `NAME_FIXES`. So a corrected call and a call that had the right name from the start are one state when the rest is the same. That is the promise of `correct_name`; a correction that leaves anything else behind makes a new state, which the search then follows.
 
 The assumptions:
 
 - Neither person says the other person's passphrase. Two passphrases that sound the same (`sound_key`) are not covered.
-- Each tool call is one step. That is true for `identify`, `verify`, `set_phrase` and `forget`: they have no `await`. `save_lead_record` waits for the owner's email after it writes the lead; a second tool call during that wait is not covered.
+- Each tool call is one step. That is true for `identify`, `correct_name`, `verify`, `set_phrase` and `forget`: they have no `await`. `save_lead_record` waits for the owner's email after it writes the lead; a second tool call during that wait is not covered.
 - The summary of a call holds only what that caller said on that call. The summary model does not run.
 - Each call is about a project, so each call that is not forgotten leaves a lead: a person and a deal in the CRM. A call with no message and no talk about work leaves nothing in the CRM, and is not covered; the lookup has nothing to read for it.
 - The CRM is a stand-in with no memory (`SearchCrm`): the ID of a record is its content. It always answers, each deal is open, and it has no person that the owner added by hand. So these paths of the write are not covered: an entry that waits, a person found by the CRM search, a person found by an email address, a closed deal, and what `_fill_person` sends to a person that exists.
@@ -111,13 +114,14 @@ The assumptions:
 
 Not covered at all:
 
-- The voice handlers and the text tools that wrap these functions (`voice/call_session.py`, the `@tool` functions), and the return of a call after a transfer to the owner (`telephony/transfers.py` copies the passphrase fields into the resumed call).
+- The voice handlers and the text tools that wrap these functions (`voice/call_session.py`, the `@tool` functions), and the return of a call after a transfer to the owner (`telephony/transfers.py` copies the passphrase fields, `phrase_answered` and `name_fixes` into the resumed call).
 - What a model says. The check proves what data the code gives an agent, not what the agent then does with it.
 - The email to the owner, the server log, the traces, the fault report and the GitHub issue.
 - What the owner sees in the CRM. A person with a faked number who gives the real caller's full name gets their entry on the real caller's person, marked "No passphrase check, so it is not proof". That is a record for the owner, not a release to a caller.
 - A caller with a hidden number.
 - That "forget me" deletes everything. The search runs `forget` and looks for leaks after it; it does not check what stays in the store.
-- The number of passphrase guesses that a person gets.
+- The number of passphrase guesses that a person gets, also with corrections of the name.
+- A correction to a name other than the caller's own. A call that keeps the misheard name, because a passphrase step came before the correction and the correction was refused: the search does not follow it to the hangup or to later calls.
 
 ## Known findings
 

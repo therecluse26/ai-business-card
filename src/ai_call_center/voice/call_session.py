@@ -23,6 +23,7 @@ from functools import cached_property
 from fastapi import WebSocket
 from langchain.chat_models import init_chat_model
 from pipecat.frames.frames import (
+    BotSpeakingFrame,
     BotStartedSpeakingFrame,
     BotStoppedSpeakingFrame,
     ErrorFrame,
@@ -32,9 +33,11 @@ from pipecat.frames.frames import (
     LLMMessagesAppendFrame,
     LLMRunFrame,
     ManuallySwitchServiceFrame,
+    OutputAudioRawFrame,
     TranscriptionFrame,
     UserStartedSpeakingFrame,
 )
+from pipecat.observers.base_observer import BaseObserver, FramePushed
 from pipecat.observers.loggers.metrics_log_observer import MetricsLogObserver
 from pipecat.pipeline.llm_switcher import LLMSwitcher
 from pipecat.pipeline.pipeline import Pipeline
@@ -91,6 +94,7 @@ from ai_call_center.graph.tools import (
     SAVE_NOW,
     asked_for_the_owner,
     confirmed_the_message,
+    correct_name,
     describe_call,
     file_report,
     forget,
@@ -362,7 +366,6 @@ class TransferGate(FrameProcessor):
         self._armed = False
         self._fired = False
         self._speaking = False
-        self.last_started = 0.0  # when the bot last began to speak (time.monotonic)
 
     @property
     def speaking(self) -> bool:
@@ -380,7 +383,6 @@ class TransferGate(FrameProcessor):
         await super().process_frame(frame, direction)
         if isinstance(frame, BotStartedSpeakingFrame):
             self._speaking = True
-            self.last_started = time.monotonic()
         elif isinstance(frame, BotStoppedSpeakingFrame):
             self._speaking = False
             if self._armed:
@@ -398,6 +400,53 @@ class TransferGate(FrameProcessor):
             return
         self._fired = True
         await self._on_transfer()
+
+
+@dataclass(eq=False)
+class SpeechCheck:
+    """One request to an agent to speak, as `SpeechWatch` sees it."""
+
+    service: FrameProcessor
+    sent: bool = False  # the agent's service pushed audio after the request
+    heard: bool = False  # the output transport played audio after that
+
+
+class SpeechWatch(BaseObserver):
+    """Sees if an agent that was asked to speak was heard, and if not, whose fault it was.
+
+    The output transport sends BotStartedSpeakingFrame only when audio starts after a silence. At a
+    handoff the old agent can still be speaking: Nova Sonic speaks after it calls the handoff tool,
+    and it is disconnected before that turn ends. The new agent's audio then plays in the same
+    stretch of speech, with no new BotStartedSpeakingFrame. Measured 2026-11-28: OpenAI's audio came
+    2.7 s after the switch and played, and a check on BotStartedSpeakingFrame marked OpenAI down.
+    So this looks at the audio: the frames the service pushes, and the BotSpeakingFrame that the
+    transport sends while audio plays. Audio that the service sent and that did not play is a
+    fault of this pipeline, not of the provider.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._open: list[SpeechCheck] = []
+
+    def watch(self, service: FrameProcessor) -> SpeechCheck:
+        """Call before the request to speak, so no audio of the answer is missed."""
+        check = SpeechCheck(service)
+        self._open.append(check)
+        return check
+
+    def close(self, check: SpeechCheck) -> None:
+        if check in self._open:
+            self._open.remove(check)
+
+    async def on_push_frame(self, data: FramePushed) -> None:
+        if not data.first_push or data.direction != FrameDirection.DOWNSTREAM:
+            return
+        frame = data.frame
+        for check in self._open:
+            if isinstance(frame, OutputAudioRawFrame) and data.source is check.service:
+                check.sent = True
+            elif isinstance(frame, (BotStartedSpeakingFrame, BotSpeakingFrame)) and check.sent:
+                check.heard = True
 
 
 def _letters(text: str) -> str:
@@ -804,12 +853,14 @@ class CallSession:
             identity_verified=bool(resume and resume.identity_verified),
             open_calls=list(resume.open_calls) if resume else [],
             phrase_closed=bool(resume and resume.phrase_closed),
+            phrase_answered=bool(resume and resume.phrase_answered),
             phrase_offered=bool(resume and resume.phrase_offered),
             phrase_set=bool(resume and resume.phrase_set),
             spoken_phrases=list(resume.spoken_phrases) if resume else [],
             phrase_offer=self.settings.caller_passphrase_offer,
             returning_name=resume.returning_name if resume else "",
             identified=bool(resume and resume.identified),
+            name_fixes=resume.name_fixes if resume else 0,
             forgotten=bool(resume and resume.forgotten),
             welcome=Welcome(
                 owner=self.settings.owner_name,
@@ -894,11 +945,13 @@ class CallSession:
                     "identity_verified": ctx.identity_verified,
                     "open_calls": list(ctx.open_calls),
                     "phrase_closed": ctx.phrase_closed,
+                    "phrase_answered": ctx.phrase_answered,
                     "phrase_offered": ctx.phrase_offered,
                     "phrase_set": ctx.phrase_set,
                     "spoken_phrases": list(ctx.spoken_phrases),
                     "caller_name": ctx.caller_name,
                     "identified": ctx.identified,
+                    "name_fixes": ctx.name_fixes,
                     "returning_name": ctx.returning_name,
                     "forgotten": ctx.forgotten,
                     "failovers": resume.failovers if resume else 0,
@@ -975,14 +1028,22 @@ class CallSession:
             return True
 
         def expect_speech(vl: VoiceLeg) -> None:
-            """The agent was just asked to speak. If no audio starts in time, its service has failed."""
-            asked = time.monotonic()
+            """The agent is about to be asked to speak. If its audio does not play in time, its service
+            has failed when it sent no audio; when it sent audio, the fault is in this pipeline."""
+            watched = speech.watch(vl.service)
 
             async def check() -> None:
                 await asyncio.sleep(ANSWER_DEADLINE_SECS)
-                if gate.last_started < asked and not state.end_reason and not state.transfer_requested and state.active_agent == vl.agent:
+                speech.close(watched)
+                if watched.heard or state.end_reason or state.transfer_requested or state.active_agent != vl.agent:
+                    return
+                if not watched.sent:
                     log.error("call %s: the %s agent did not speak within %.0f s", self.call_control_id, vl.agent, ANSWER_DEADLINE_SECS)
                     on_dead(vl, f"no audio within {ANSWER_DEADLINE_SECS:.0f} s of a request to speak")
+                    return
+                # The provider answered, so it is not marked down. A new media stream gives the agent a new pipeline.
+                log.error("call %s: the %s agent's audio from %s did not play within %.0f s", self.call_control_id, vl.agent, vl.leg, ANSWER_DEADLINE_SECS)
+                spawn(fail_over(vl.agent, PROVIDER_FAILED, f"the audio from {vl.leg} did not play"))
 
             timers.append(asyncio.create_task(check()))
 
@@ -997,6 +1058,7 @@ class CallSession:
 
         dead_agents: set[str] = set()
         gate = TransferGate(do_transfer)
+        speech = SpeechWatch()
         watchdog = ServiceWatchdog(legs, switcher, context, on_dead=on_dead)
 
         sound_notes: list = []  # the note about the newest caller sound, while an agent's session holds it
@@ -1121,7 +1183,7 @@ class CallSession:
                 enable_metrics=True,
                 enable_usage_metrics=True,
             ),
-            observers=[MetricsLogObserver(), stats],
+            observers=[MetricsLogObserver(), stats, speech],
             idle_timeout_secs=300,
             enable_tracing=traced,
             enable_turn_tracking=True,
@@ -1152,6 +1214,12 @@ class CallSession:
             # earlier calls enter the conversation; from there every agent sees them in the shared context.
             result = identify(ctx, str(params.arguments.get("name") or ""))
             log.info("call %s: caller identified (name given: %s, earlier caller: %s)", self.call_control_id, bool(ctx.caller_name), ctx.identity_confirmed)
+            await params.result_callback(result)
+
+        async def on_correct_caller_name(params: FunctionCallParams) -> None:
+            # The caller said the name was misheard. Code runs the identify step again with the right name.
+            result = correct_name(ctx, str(params.arguments.get("name") or ""))
+            log.info("call %s: name correction (corrections: %d, earlier caller: %s)", self.call_control_id, ctx.name_fixes, ctx.identity_confirmed)
             await params.result_callback(result)
 
         async def on_verify_passphrase(params: FunctionCallParams) -> None:
@@ -1309,6 +1377,7 @@ class CallSession:
         for vl in legs.values():  # any service can become active, so each one knows every tool
             vl.service.register_function("save_lead", respelled(on_save_lead))
             vl.service.register_function("identify_caller", respelled(on_identify_caller))
+            vl.service.register_function("correct_caller_name", respelled(on_correct_caller_name))
             vl.service.register_function("verify_passphrase", respelled(on_verify_passphrase))
             vl.service.register_function("set_passphrase", respelled(on_set_passphrase))
             vl.service.register_function("file_feedback", respelled(on_file_feedback))
@@ -1355,10 +1424,10 @@ class CallSession:
             timers.append(asyncio.create_task(enforce_time_limit()))
             timers.append(asyncio.create_task(watch_services()))
             log.info("call %s connected after %.0f ms; agent=%s leg=%s voice=%s", self.call_control_id, (time.monotonic() - started) * 1000, entry.name, legs[entry_agent].leg, entry.voice)
+            expect_speech(legs[entry_agent])  # with a recording too: no audio in time means the greeting failed
             # The recording plays at once; it waits for no session. If it cannot start, the model greets.
             if recorded is None or not await _greet_from_recording(legs[entry_agent], context, recorded, target["words"]):
                 await _answer(legs[entry_agent], context, worker)
-            expect_speech(legs[entry_agent])  # with a recording too: no audio in time means the greeting failed
 
         @transport.event_handler("on_client_disconnected")
         async def on_client_disconnected(_transport, _client) -> None:
@@ -1509,10 +1578,10 @@ class CallSession:
                 await adopt_context(nxt.service, context)
                 await worker.queue_frames([ManuallySwitchServiceFrame(service=nxt.service)])
                 await _wait_for(lambda: switcher.strategy.active_service is nxt.service, SWITCH_TIMEOUT_SECS)
+                if expect_speech is not None:
+                    expect_speech(nxt)
                 await _answer(nxt, context, worker)
             state.took_over_at = time.monotonic()
-            if expect_speech is not None:
-                expect_speech(nxt)
             if stats is not None:
                 stats.note_handoff(time.monotonic() - t0)
             log.info("call %s: handoff %s -> %s (leg=%s voice=%s) switched %.0f ms after the tool call", self.call_control_id, previous.agent, target, nxt.leg, spec.voice, (time.monotonic() - t0) * 1000)

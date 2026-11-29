@@ -276,3 +276,43 @@ async def test_nova_usage_keeps_speech_and_text_tokens_apart(specs):
     usage.add(reported[0])
     assert (usage.audio_in, usage.text_in, usage.audio_out, usage.text_out) == (1000, 200, 500, 50)
     assert usage.cost(PRICES["nova_sonic"]) == pytest.approx((1000 * 3.00 + 200 * 0.33 + 500 * 12.00 + 50 * 2.75) / 1_000_000)
+
+
+# --- the language that each leg hears the caller in ---
+
+
+@pytest.mark.parametrize(("language", "only"), [("en-US", "en"), ("es-MX", "es")])
+async def test_every_voice_leg_hears_the_caller_in_the_one_language_setting(specs, monkeypatch, language, only):
+    """The passphrase is checked on the transcript. A leg that guesses the language of each turn wrote "yeah" as "Ja"."""
+    import dataclasses
+
+    from google.genai.types import AudioTranscriptionConfig, LiveConnectConfig
+    from pipecat.services.google.gemini_live.llm import GeminiLiveLLMService
+
+    from ai_call_center.voice.phonic_leg import PhonicLLMService, phonic_config
+
+    assert Settings(_env_file=None).voice_language == "en-US"
+    config = settings(voice_language=language, phonic_api_key="x")
+
+    openai = build_leg(specs["contact"], instructions="x", settings=config)
+    assert openai._settings.session_properties.audio.input.transcription.language == only
+
+    gemini = build_leg(specs["classifier"], instructions="x", settings=config)
+    assert isinstance(gemini, HandoffGeminiLive)
+    assert gemini.hears == language and gemini._settings.language == language  # what the caller says, and what the agent says
+    # Pipecat sends the transcription config with no language. The leg puts it in before each session opens.
+    opened: list[LiveConnectConfig] = []
+
+    async def connect(self, config: LiveConnectConfig) -> None:
+        opened.append(config)
+
+    monkeypatch.setattr(GeminiLiveLLMService, "_connection_task_handler", connect)
+    await gemini._connection_task_handler(LiveConnectConfig(input_audio_transcription=AudioTranscriptionConfig()))
+    assert opened[0].input_audio_transcription.language_codes == [language]
+
+    phonic = build_leg(dataclasses.replace(specs["classifier"], leg="phonic", voice=LEG_VOICES["phonic"]["classifier"]), instructions="x", settings=config)
+    assert isinstance(phonic, PhonicLLMService) and phonic._language == only
+    form = {"instructions": "x", "voice": "sabrina", "audio_format": ("pcm_8000", "pcm_8000"), "turn_taking": "standard"}
+    assert phonic_config(**form, language=only).default_language == only
+    assert phonic_config(**form).default_language is None  # no setting: Phonic's own default
+    # Nova Sonic has no such setting in Pipecat: its session start sends no language, and its voice sets the language it speaks.

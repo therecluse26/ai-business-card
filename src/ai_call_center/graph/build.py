@@ -33,6 +33,7 @@ from ai_call_center.graph.handoffs import handoff_tool_name, make_handoff_tool
 from ai_call_center.graph.state import CallContext, CallState
 from ai_call_center.graph.tools import (
     book_meeting,
+    correct_caller_name,
     crm_lookup,
     end_call,
     file_feedback,
@@ -55,7 +56,7 @@ ENTRY_AGENT = "classifier"
 
 
 def all_tools(specs: dict[str, AgentSpec]) -> dict[str, BaseTool]:
-    tools: list[BaseTool] = [save_lead, request_owner_transfer, get_call_stats, search_writing, text_portfolio_link, identify_caller, verify_passphrase, set_passphrase, file_feedback, crm_lookup, find_meeting_times, book_meeting, forget_caller, end_call]
+    tools: list[BaseTool] = [save_lead, request_owner_transfer, get_call_stats, search_writing, text_portfolio_link, identify_caller, correct_caller_name, verify_passphrase, set_passphrase, file_feedback, crm_lookup, find_meeting_times, book_meeting, forget_caller, end_call]
     tools += [make_handoff_tool(spec) for spec in specs.values()]
     return {t.name: t for t in tools}
 

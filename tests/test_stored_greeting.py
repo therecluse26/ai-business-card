@@ -31,7 +31,7 @@ from pipecat.workers.runner import WorkerRunner
 from ai_call_center import record_greeting
 from ai_call_center.agents.specs import VOICE_LEVELS_DBFS
 from ai_call_center.config import Settings
-from ai_call_center.voice.call_session import TransferGate, VoiceLeg, _greet_from_recording
+from ai_call_center.voice.call_session import SpeechCheck, SpeechWatch, TransferGate, VoiceLeg, _greet_from_recording
 from ai_call_center.voice.legs import build_leg, plays_recordings, replay_and_respond, seed_without_answer
 from ai_call_center.voice.leveler import VoiceLeveler
 from ai_call_center.voice.phone_messages import GREETING_DONE, connect_message
@@ -351,30 +351,31 @@ async def test_the_recording_plays_on_the_phone_and_the_watchdog_and_figures_see
     gate = TransferGate(lambda: None)
     stats = CallStats()
     stats.bind({service.name: "gemini_live"}, lambda: "gemini_live", lambda: "classifier")
+    speech = SpeechWatch()
     pipeline = Pipeline([service, VoiceLeveler(lambda: "Aoede", target_dbfs=-22.0, seeds=VOICE_LEVELS_DBFS), out, gate])
-    worker = PipelineWorker(pipeline, params=PipelineParams(audio_out_sample_rate=8000), observers=[stats], cancel_on_idle_timeout=False)
+    worker = PipelineWorker(pipeline, params=PipelineParams(audio_out_sample_rate=8000), observers=[stats, speech], cancel_on_idle_timeout=False)
     started = asyncio.Event()
 
     @worker.event_handler("on_pipeline_started")
     async def _started(_worker, _frame) -> None:
         started.set()
 
-    async def play() -> float:
+    async def play() -> SpeechCheck:
         await asyncio.wait_for(started.wait(), 2.0)
-        asked = time.monotonic()
+        watched = speech.watch(service)
         await service.play_recording(tone(0.3), RATE, WORDS)
         for _ in range(200):
-            if gate.last_started >= asked and not gate.speaking:
+            if watched.heard and not gate.speaking:
                 break
             await asyncio.sleep(0.01)
         await worker.queue_frame(EndFrame())
-        return asked
+        return watched
 
     runner = WorkerRunner(handle_sigint=False)
     await runner.add_workers(worker)
-    _, asked = await asyncio.gather(runner.run(), play())
+    _, watched = await asyncio.gather(runner.run(), play())
 
-    assert gate.last_started >= asked  # what expect_speech checks: the agent spoke after the request
+    assert watched.sent and watched.heard  # what expect_speech checks: the agent's audio played after the request
     assert out.written and {f.sample_rate for f in out.written} == {8000}
     assert sum(len(f.audio) for f in out.written) >= int(0.3 * 8000) * 2 * 0.9
     assert stats.answers == [] and stats.cost() == (0.0, [])  # the greeting is no answer, and a recording costs no tokens

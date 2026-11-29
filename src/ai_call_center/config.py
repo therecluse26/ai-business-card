@@ -196,6 +196,10 @@ class Settings(BaseSettings):
     host: str = "127.0.0.1"
 
     # Voice legs
+    # The language that every voice leg hears the caller in. The passphrase check reads the transcript, so a
+    # leg must not guess the language of each turn: on a call of 2026-11-28, Gemini Live wrote a passphrase
+    # in Portuguese and "yeah" as the German "Ja". A BCP-47 code; a leg that takes only the language gets "en".
+    voice_language: str = "en-US"
     openai_api_key: SecretStr = SecretStr("")
     openai_realtime_model: str = "gpt-realtime-2.1-mini"
     openai_realtime_voice: str = "marin"  # fallback when an agent spec names no voice
@@ -248,6 +252,11 @@ class Settings(BaseSettings):
 
         Respelling.parse(value)  # a typing mistake stops the server at start, not in the middle of a call
         return value
+
+    @property
+    def voice_language_only(self) -> str:
+        """The language of `voice_language` without the region: "en" for "en-US". OpenAI and Phonic take this form."""
+        return self.voice_language.split("-")[0].strip().lower()
 
     @property
     def webhook_url(self) -> str:
