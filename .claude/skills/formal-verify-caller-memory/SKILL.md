@@ -28,10 +28,10 @@ The coverage record. The check runs these, and nothing else of the product:
 | `src/ai_call_center/graph/state.py` | the fields of `CallContext` in `CTX_FIELDS` of `check.py` |
 | `src/ai_call_center/agents/specs.py` | `Welcome.returning_caller`, `Welcome.new_caller`, `passphrase_question`, `passphrase_right`, `passphrase_read_back` |
 
-**Sync commit: `74f3cdb`** (the commit that adds `correct_name`, 2026-11-28; put its hash here and in the command below). At this commit the check was confirmed to describe the code above. The search and `--mutants` passed on its code on 2026-11-28.
+**Sync commit: `9f73886`** (the commit that adds the unnamed faults, 2026-12-06; put its hash here and in the command below). At this commit the check was confirmed to describe the code above. The search passed on its code on 2026-12-03. `--mutants` last passed on 2026-11-28, at `74f3cdb`: after that commit the verified files got new lines only (`trace_lines` in `callers.py`, two lines at the end of `LeadStore.forget`, one line of the tour agent's text), and `check.py` did not change. `LeadStore.forget` now makes the tables `unnamed_faults` and `unnamed_fault_calls`; the search writes no row to them, so they are not in `TABLES`.
 
 ```sh
-git diff --stat 74f3cdb -- src/ai_call_center/graph/tools.py src/ai_call_center/crm.py src/ai_call_center/passphrase.py src/ai_call_center/callers.py src/ai_call_center/leads.py src/ai_call_center/names.py src/ai_call_center/graph/state.py src/ai_call_center/agents/specs.py
+git diff --stat 9f73886 -- src/ai_call_center/graph/tools.py src/ai_call_center/crm.py src/ai_call_center/passphrase.py src/ai_call_center/callers.py src/ai_call_center/leads.py src/ai_call_center/names.py src/ai_call_center/graph/state.py src/ai_call_center/agents/specs.py
 ```
 
 No output: the verified code is the same, and the last result still holds. Any output: run the check, then read "When a change is intended" below. Move the sync commit forward only after you confirmed that `check.py` still describes the code at the new commit: its actions, its `CTX_FIELDS`, its `TABLES`, its `PLACES` and its `MUTANTS`.
