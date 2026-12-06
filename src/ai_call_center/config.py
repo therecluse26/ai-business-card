@@ -79,6 +79,10 @@ class Settings(BaseSettings):
     # which then needs "Contents" (read) and "Pull requests" (read) too. A failed check opens an issue: "Issues" (write).
     fix_check: bool = True
     fix_check_calls: int = 5  # graded calls after the merge, over all versions that hold the fix, before the check runs
+    # After each graded voice call, the grader model reads the call trace for a fault that no rule names (unnamed_faults.py).
+    # One more request to GRADER_MODEL for each call. The same fault in UNNAMED_FAULT_CALLS calls opens one issue with the token above.
+    unnamed_faults: bool = True
+    unnamed_fault_calls: int = 3  # the calls that must show the same unnamed fault before an issue opens; a value below 1 counts as 1
     # At the start of a call and after a saved message, the agent offers a passphrase. With it, the agents may use the notes of that call on the caller's next call (passphrase.py).
     caller_passphrase_offer: bool = True
     owner_name: str = "the owner"

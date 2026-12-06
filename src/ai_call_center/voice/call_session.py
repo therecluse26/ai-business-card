@@ -74,6 +74,7 @@ from ai_call_center.callers import (
     CallSummary,
     lookup_text,
     summarize_call,
+    trace_lines,
     transcript_lines,
 )
 from ai_call_center.config import Settings
@@ -83,12 +84,13 @@ from ai_call_center.decisions import default_decider
 from ai_call_center.graph.build import ENTRY_AGENT, default_specs
 from ai_call_center.graph.handoffs import handoff_tool_name
 from ai_call_center.graph.state import CallContext
-from ai_call_center.grading import describe_scores, differences, grade_call, rule_of
+from ai_call_center.grading import FAIL, describe_scores, differences, grade_call, rule_of
 from ai_call_center.fault_report import FaultReport, summary_report, write_report
 from ai_call_center.feedback import report_feedback
 from ai_call_center.fix_check import check_fixes
 from ai_call_center.improve import FixRequest, request_fixes
 from ai_call_center.publish import publish_report
+from ai_call_center.unnamed_faults import forget_calls, report_unnamed_faults
 from ai_call_center.graph.tools import (
     CALL_NOT_ENDED,
     SAVE_NOW,
@@ -708,6 +710,7 @@ class CallSession:
             if ctx.forgotten:
                 audio = None
                 forget_call(self.settings.leads_db, self.call_control_id)  # a record from before a transfer that came back
+                forget_calls(self.settings.leads_db, [self.call_control_id])  # and the sightings of unnamed faults of that record
                 await publish_report(self.settings)
                 return
             try:
@@ -792,6 +795,22 @@ class CallSession:
                     private=[*(name for name in (ctx.caller_name, ctx.returning_name) if name), *private_words(ctx.spoken_phrases)],
                     config=tracing.run_config(self.call_control_id, "caller-feedback"),
                 )
+            # A fault that no rule names and that the caller did not report: the grader model reads the call trace,
+            # tool calls included. The same fault in UNNAMED_FAULT_CALLS calls becomes a GitHub issue (unnamed_faults.py).
+            await report_unnamed_faults(
+                self.settings,
+                self.settings.leads_db,
+                trace_lines(self.respell.written_messages(messages)),
+                call_id=self.call_control_id,
+                version=record.version,
+                test=record.test,
+                failed=[score.rule for score in record.scores if score.verdict == FAIL],
+                agents=visited,
+                model=grader,
+                private=[*(name for name in (ctx.caller_name, ctx.returning_name) if name), *private_words(ctx.spoken_phrases)],
+                config=tracing.run_config(self.call_control_id, "unnamed-faults"),
+                specs=self.specs,
+            )
         except Exception:
             log.exception("call %s: could not record the analytics", self.call_control_id)
         finally:

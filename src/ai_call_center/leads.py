@@ -194,8 +194,10 @@ class LeadStore:
             )
         self._conn.commit()
         from ai_call_center.feedback import FeedbackStore  # here, not at the top: feedback.py imports the modules that import this one
+        from ai_call_center.unnamed_faults import UnnamedFaultStore  # here too, for the same reason
 
         FeedbackStore(self._conn).forget(caller_number)  # the count in a GitHub issue stays; the link to this number goes
+        UnnamedFaultStore(self._conn).forget(call_ids)  # the sightings of these calls go; the count in a GitHub issue stays
 
     def calls_for(self, caller_number: str, *, exclude: str = "", limit: int = 3) -> list[CallRecord]:
         """Finished calls from this number, newest first."""

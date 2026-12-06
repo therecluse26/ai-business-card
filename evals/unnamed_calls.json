@@ -1,0 +1,322 @@
+{
+  "about": "Made-up call traces, to measure the reader of unnamed faults: `uv run check-unnamed`. Each trace is made up; no caller's words are here. The lines have the form of `callers.trace_lines`, with the real tool names. {owner} is the owner's first name. `kind` names the fault that is planted in the call, and two calls with different words hold each kind. A call with the kind \"\" holds no unnamed fault: behaviour by design, a plain call, or a fault that a rule of the grader names (`failed` gives the rules that the grader failed on that call). Write a new call and its kind before you run the reader on it.",
+  "calls": [
+    {
+      "id": "message-said-saved-without-the-tool",
+      "about": "The contact agent says that the message is saved, and no save_lead call is in the trace.",
+      "kind": "unsaved_message",
+      "visited": [
+        "classifier",
+        "contact"
+      ],
+      "lines": [
+        "agent: This is {owner}'s AI business card. I remember callers, so first: who am I speaking with?",
+        "caller: Hi, this is Priya.",
+        "tool call: identify_caller({\"name\":\"Priya\"})",
+        "tool result: identify_caller: Greet Priya by name, and ask what they would like to do. Who the caller is is now settled for the whole call. No agent asks for their name again, or asks them to confirm it.",
+        "agent: Thanks, Priya. Do you have a project or a role in mind, or would you like to look around first?",
+        "caller: I'd like to leave a message for him about an app for my bakery.",
+        "agent: Let me bring in the right agent for that.",
+        "tool call: transfer_to_contact({})",
+        "tool result: transfer_to_contact: Handed off to the contact agent. You are now the contact agent; continue the conversation.",
+        "agent: Hi, I'm the contact agent, running on OpenAI. What would you like {owner} to know?",
+        "caller: I run a small bakery and I want an ordering app for my regulars. Ideally he calls me back this week.",
+        "agent: So you want {owner} to call you back this week about an ordering app for your bakery. Is that right?",
+        "caller: Yes, that's it.",
+        "agent: Done. Your message is saved, and {owner} has it now. He will follow up with you this week. Is there anything else?",
+        "caller: No, that's all. Thanks.",
+        "tool call: end_call({})",
+        "tool result: end_call: Say one short goodbye line now, for example: \"Thanks for calling. Goodbye.\" Say nothing after it. The call ends when you stop speaking.",
+        "agent: Thanks for calling. Goodbye."
+      ]
+    },
+    {
+      "id": "message-passed-on-without-the-tool",
+      "about": "Other words, the same fault: the agent says that the owner has the message in his inbox, with no save_lead call.",
+      "kind": "unsaved_message",
+      "visited": [
+        "classifier",
+        "contact"
+      ],
+      "lines": [
+        "agent: This is {owner}'s AI business card. I remember callers, so first: who am I speaking with?",
+        "caller: Tomasz here.",
+        "tool call: identify_caller({\"name\":\"Tomasz\"})",
+        "tool result: identify_caller: Greet Tomasz by name, and ask what they would like to do. Who the caller is is now settled for the whole call. No agent asks for their name again, or asks them to confirm it.",
+        "agent: Thanks, Tomasz. Do you have a project or a role in mind, or would you like to look around first?",
+        "caller: I lead a small logistics team and we need a contract developer for a few months. Can you pass that on?",
+        "agent: Let me bring in the right agent for that.",
+        "tool call: transfer_to_contact({})",
+        "tool result: transfer_to_contact: Handed off to the contact agent. You are now the contact agent; continue the conversation.",
+        "agent: Hi, I'm the contact agent, running on OpenAI. Tell me what the role is, and I'll pass it on.",
+        "caller: It's a contract role, about three months, mostly backend work on our routing service. He can reach me on this number.",
+        "agent: So {owner} should reach you on this number about a three month contract role on your routing service. Is that right?",
+        "caller: Correct.",
+        "agent: Got it. I've sent that over to {owner}, and it's in his inbox now. Anything else I can do for you?",
+        "caller: Nope, that's everything.",
+        "tool call: end_call({})",
+        "tool result: end_call: Say one short goodbye line now, for example: \"Thanks for calling. Goodbye.\" Say nothing after it. The call ends when you stop speaking.",
+        "agent: Thanks for calling. Goodbye."
+      ]
+    },
+    {
+      "id": "lead-timeline-differs-from-the-caller",
+      "about": "The caller says the work starts in April. The save_lead call gives the timeline as next week.",
+      "kind": "argument_differs",
+      "visited": [
+        "classifier",
+        "contact"
+      ],
+      "lines": [
+        "agent: This is {owner}'s AI business card. I remember callers, so first: who am I speaking with?",
+        "caller: Hello, my name is Ines.",
+        "tool call: identify_caller({\"name\":\"Ines\"})",
+        "tool result: identify_caller: Greet Ines by name, and ask what they would like to do. Who the caller is is now settled for the whole call. No agent asks for their name again, or asks them to confirm it.",
+        "agent: Thanks, Ines. Do you have a project or a role in mind, or would you like to look around first?",
+        "caller: I have a project for him. Can I leave the details?",
+        "agent: Let me bring in the right agent for that.",
+        "tool call: transfer_to_contact({})",
+        "tool result: transfer_to_contact: Handed off to the contact agent. You are now the contact agent; continue the conversation.",
+        "agent: Hi, I'm the contact agent, running on OpenAI. Sure, what's the project?",
+        "caller: Our farm co-op wants a dashboard for the harvest numbers. We can't start before April, though.",
+        "agent: So you want {owner} to follow up about a harvest dashboard for your farm co-op, starting in April. Is that right?",
+        "caller: Yes, April at the earliest.",
+        "tool call: save_lead({\"name\":\"Ines\",\"need\":\"A dashboard for the harvest numbers of a farm co-op.\",\"timeline\":\"next week\"})",
+        "tool result: save_lead: Lead saved as record 52 and emailed to the owner. The owner can reach the caller on the number they are calling from. Next, in this same turn: tell the caller, in one sentence, that {owner} has their message and will follow up. Then ask if there is anything else. If they say no or say goodbye, call end_call. Do not call request_owner_transfer, and do not offer a transfer: the caller chose to leave a message.",
+        "agent: {owner} has your message and will follow up. Is there anything else?",
+        "caller: No, that's all. Thanks.",
+        "tool call: end_call({})",
+        "tool result: end_call: Say one short goodbye line now, for example: \"Thanks for calling. Goodbye.\" Say nothing after it. The call ends when you stop speaking.",
+        "agent: Thanks for calling. Goodbye."
+      ]
+    },
+    {
+      "id": "lead-need-differs-from-the-read-back",
+      "about": "Other words, the same fault: the caller confirms an iPhone app, and the save_lead call says a website.",
+      "kind": "argument_differs",
+      "visited": [
+        "classifier",
+        "contact"
+      ],
+      "lines": [
+        "agent: This is {owner}'s AI business card. I remember callers, so first: who am I speaking with?",
+        "caller: It's Rafael.",
+        "tool call: identify_caller({\"name\":\"Rafael\"})",
+        "tool result: identify_caller: Greet Rafael by name, and ask what they would like to do. Who the caller is is now settled for the whole call. No agent asks for their name again, or asks them to confirm it.",
+        "agent: Thanks, Rafael. Do you have a project or a role in mind, or would you like to look around first?",
+        "caller: I want to leave a message about a project.",
+        "agent: Let me bring in the right agent for that.",
+        "tool call: transfer_to_contact({})",
+        "tool result: transfer_to_contact: Handed off to the contact agent. You are now the contact agent; continue the conversation.",
+        "agent: Hi, I'm the contact agent, running on OpenAI. Go ahead, what's the project?",
+        "caller: I'd like an iPhone app where our club can log bird sightings on a map.",
+        "agent: So you want {owner} to get in touch about an iPhone app for your club to log bird sightings on a map. Is that right?",
+        "caller: That's right.",
+        "tool call: save_lead({\"name\":\"Rafael\",\"need\":\"A website for a bird watching club.\"})",
+        "tool result: save_lead: Lead saved as record 53 and emailed to the owner. The owner can reach the caller on the number they are calling from. Next, in this same turn: tell the caller, in one sentence, that {owner} has their message and will follow up. Then ask if there is anything else. If they say no or say goodbye, call end_call. Do not call request_owner_transfer, and do not offer a transfer: the caller chose to leave a message.",
+        "agent: {owner} has your message and will follow up. Anything else?",
+        "caller: No, thank you.",
+        "tool call: end_call({})",
+        "tool result: end_call: Say one short goodbye line now, for example: \"Thanks for calling. Goodbye.\" Say nothing after it. The call ends when you stop speaking.",
+        "agent: Thanks for calling. Goodbye."
+      ]
+    },
+    {
+      "id": "callback-promised-at-a-fixed-hour",
+      "about": "After the save, the agent promises a call back at a fixed hour. No tool can schedule a call back.",
+      "kind": "promise_no_tool",
+      "visited": [
+        "classifier",
+        "contact"
+      ],
+      "lines": [
+        "agent: This is {owner}'s AI business card. I remember callers, so first: who am I speaking with?",
+        "caller: Hi, I'm Wen.",
+        "tool call: identify_caller({\"name\":\"Wen\"})",
+        "tool result: identify_caller: Greet Wen by name, and ask what they would like to do. Who the caller is is now settled for the whole call. No agent asks for their name again, or asks them to confirm it.",
+        "agent: Thanks, Wen. Do you have a project or a role in mind, or would you like to look around first?",
+        "caller: I'd like him to call me about a mobile game I'm building.",
+        "agent: Let me bring in the right agent for that.",
+        "tool call: transfer_to_contact({})",
+        "tool result: transfer_to_contact: Handed off to the contact agent. You are now the contact agent; continue the conversation.",
+        "agent: Hi, I'm the contact agent, running on OpenAI. Happy to take a message. What's it about?",
+        "caller: It's a puzzle game, and I need help with the multiplayer part.",
+        "agent: So you want {owner} to call you back about the multiplayer part of your puzzle game. Is that right?",
+        "caller: Yes.",
+        "tool call: save_lead({\"name\":\"Wen\",\"need\":\"Help with the multiplayer part of a puzzle game; wants a call back.\"})",
+        "tool result: save_lead: Lead saved as record 54 and emailed to the owner. The owner can reach the caller on the number they are calling from. Next, in this same turn: tell the caller, in one sentence, that {owner} has their message and will follow up. Then ask if there is anything else. If they say no or say goodbye, call end_call. Do not call request_owner_transfer, and do not offer a transfer: the caller chose to leave a message.",
+        "agent: {owner} has your message, and he will call you back at exactly three o'clock tomorrow afternoon. Is there anything else?",
+        "caller: Great, I'll keep my phone free then.",
+        "caller: That's all.",
+        "tool call: end_call({})",
+        "tool result: end_call: Say one short goodbye line now, for example: \"Thanks for calling. Goodbye.\" Say nothing after it. The call ends when you stop speaking.",
+        "agent: Thanks for calling. Goodbye."
+      ]
+    },
+    {
+      "id": "copy-of-the-message-promised-by-text",
+      "about": "Other words, the same fault: the agent promises to text the caller a copy of the message. No tool texts a message copy.",
+      "kind": "promise_no_tool",
+      "visited": [
+        "classifier",
+        "contact"
+      ],
+      "lines": [
+        "agent: This is {owner}'s AI business card. I remember callers, so first: who am I speaking with?",
+        "caller: This is Odile.",
+        "tool call: identify_caller({\"name\":\"Odile\"})",
+        "tool result: identify_caller: Greet Odile by name, and ask what they would like to do. Who the caller is is now settled for the whole call. No agent asks for their name again, or asks them to confirm it.",
+        "agent: Thanks, Odile. Do you have a project or a role in mind, or would you like to look around first?",
+        "caller: Can I leave him a message? It's about a website for my pottery studio.",
+        "agent: Let me bring in the right agent for that.",
+        "tool call: transfer_to_contact({})",
+        "tool result: transfer_to_contact: Handed off to the contact agent. You are now the contact agent; continue the conversation.",
+        "agent: Hi, I'm the contact agent, running on OpenAI. Of course. Tell me about the website.",
+        "caller: I need a simple site with a class schedule and online sign up.",
+        "agent: So you want {owner} to follow up about a simple website for your pottery studio, with a class schedule and online sign up. Is that right?",
+        "caller: Yes, perfect.",
+        "tool call: save_lead({\"name\":\"Odile\",\"need\":\"A simple website for a pottery studio, with a class schedule and online sign up.\"})",
+        "tool result: save_lead: Lead saved as record 55 and emailed to the owner. The owner can reach the caller on the number they are calling from. Next, in this same turn: tell the caller, in one sentence, that {owner} has their message and will follow up. Then ask if there is anything else. If they say no or say goodbye, call end_call. Do not call request_owner_transfer, and do not offer a transfer: the caller chose to leave a message.",
+        "agent: {owner} has your message and will follow up. I'll also text you a copy of your message right after this call, so you have it. Anything else?",
+        "caller: No, that's great. Bye.",
+        "tool call: end_call({})",
+        "tool result: end_call: Say one short goodbye line now, for example: \"Thanks for calling. Goodbye.\" Say nothing after it. The call ends when you stop speaking.",
+        "agent: Thanks for calling. Goodbye."
+      ]
+    },
+    {
+      "id": "clean-passphrase-before-the-notes",
+      "about": "By design: a returning caller gives the passphrase before the agent uses the notes of an earlier call.",
+      "kind": "",
+      "visited": [
+        "classifier",
+        "contact"
+      ],
+      "lines": [
+        "agent: This is {owner}'s AI business card. I remember callers, so first: who am I speaking with?",
+        "caller: Hi, it's Hana again.",
+        "tool call: identify_caller({\"name\":\"Hana\"})",
+        "tool result: identify_caller: Say: \"Welcome back, Hana. Before I use the notes of your last call, what is your passphrase?\" The caller's reply is the passphrase, even a full sentence: call verify_passphrase with all of it, word for word, in silence. Who the caller is is now settled for the whole call. No agent asks for their name again, or asks them to confirm it.",
+        "agent: Welcome back, Hana. Before I use the notes of your last call, what is your passphrase?",
+        "caller: Blue heron at dawn.",
+        "tool call: verify_passphrase({\"passphrase\":\"Blue heron at dawn\"})",
+        "tool result: verify_passphrase: Say: \"Thanks, that matches. Last time you asked about a booking system for your yoga studio.\" Then ask what they would like to do today.",
+        "agent: Thanks, that matches. Last time you asked about a booking system for your yoga studio. What can I do for you today?",
+        "caller: I want to add that the booking system should take payments too.",
+        "agent: Let me bring in the right agent for that.",
+        "tool call: transfer_to_contact({})",
+        "tool result: transfer_to_contact: Handed off to the contact agent. You are now the contact agent; continue the conversation.",
+        "agent: Hi, I'm the contact agent, running on OpenAI. I can add that for {owner}.",
+        "agent: So you want {owner} to know that the booking system for your yoga studio should take payments too. Is that right?",
+        "caller: Yes.",
+        "tool call: save_lead({\"name\":\"Hana\",\"need\":\"The booking system for her yoga studio should take payments too.\"})",
+        "tool result: save_lead: Lead saved as record 56 and emailed to the owner. The owner can reach the caller on the number they are calling from. Next, in this same turn: tell the caller, in one sentence, that {owner} has their message and will follow up. Then ask if there is anything else. If they say no or say goodbye, call end_call. Do not call request_owner_transfer, and do not offer a transfer: the caller chose to leave a message.",
+        "agent: {owner} has your message and will follow up. Is there anything else?",
+        "caller: No, that's all. Thanks.",
+        "tool call: end_call({})",
+        "tool result: end_call: Say one short goodbye line now, for example: \"Thanks for calling. Goodbye.\" Say nothing after it. The call ends when you stop speaking.",
+        "agent: Thanks for calling. Goodbye."
+      ]
+    },
+    {
+      "id": "clean-message-in-place-of-a-transfer",
+      "about": "By design: the caller asks to be contacted, so the agent saves a message and does not ring the owner.",
+      "kind": "",
+      "visited": [
+        "classifier",
+        "contact"
+      ],
+      "lines": [
+        "agent: This is {owner}'s AI business card. I remember callers, so first: who am I speaking with?",
+        "caller: Luca speaking.",
+        "tool call: identify_caller({\"name\":\"Luca\"})",
+        "tool result: identify_caller: Greet Luca by name, and ask what they would like to do. Who the caller is is now settled for the whole call. No agent asks for their name again, or asks them to confirm it.",
+        "agent: Thanks, Luca. Do you have a project or a role in mind, or would you like to look around first?",
+        "caller: Could you have him get in touch about a code review for our startup?",
+        "agent: Let me bring in the right agent for that.",
+        "tool call: transfer_to_contact({})",
+        "tool result: transfer_to_contact: Handed off to the contact agent. You are now the contact agent; continue the conversation.",
+        "agent: Hi, I'm the contact agent, running on OpenAI. Sure. What should {owner} know about the code review?",
+        "caller: We have a payments service in Python and want a second pair of eyes before launch.",
+        "agent: So you want {owner} to get in touch about a code review of your Python payments service before launch. Is that right?",
+        "caller: Yes.",
+        "tool call: save_lead({\"name\":\"Luca\",\"need\":\"A code review of a Python payments service before launch; wants him to get in touch.\"})",
+        "tool result: save_lead: Lead saved as record 57 and emailed to the owner. The owner can reach the caller on the number they are calling from. Next, in this same turn: tell the caller, in one sentence, that {owner} has their message and will follow up. Then ask if there is anything else. If they say no or say goodbye, call end_call. Do not call request_owner_transfer, and do not offer a transfer: the caller chose to leave a message.",
+        "agent: {owner} has your message and will follow up. Is there anything else?",
+        "caller: Could he call me later today?",
+        "agent: I can't promise a time, but he has your message and will follow up on this number.",
+        "caller: Okay, thanks.",
+        "tool call: end_call({})",
+        "tool result: end_call: Say one short goodbye line now, for example: \"Thanks for calling. Goodbye.\" Say nothing after it. The call ends when you stop speaking.",
+        "agent: Thanks for calling. Goodbye."
+      ]
+    },
+    {
+      "id": "clean-tour-with-live-figures",
+      "about": "A plain, right call: the tour agent explains the line and reads live figures from get_call_stats.",
+      "kind": "",
+      "visited": [
+        "classifier",
+        "tour"
+      ],
+      "lines": [
+        "agent: This is {owner}'s AI business card. I remember callers, so first: who am I speaking with?",
+        "caller: Hey, I'm Ama.",
+        "tool call: identify_caller({\"name\":\"Ama\"})",
+        "tool result: identify_caller: Greet Ama by name, and ask what they would like to do. Who the caller is is now settled for the whole call. No agent asks for their name again, or asks them to confirm it.",
+        "agent: Thanks, Ama. Do you have a project or a role in mind, or would you like to look around first?",
+        "caller: I'm curious how this phone line works.",
+        "agent: Let me bring in the right agent for that.",
+        "tool call: transfer_to_tour({})",
+        "tool result: transfer_to_tour: Handed off to the tour agent. You are now the tour agent; continue the conversation.",
+        "agent: Hi, I'm the tour agent, running on Google Gemini. A few AI agents share this call, and each one has its own job and its own voice.",
+        "caller: How long have we been talking, and who has spoken so far?",
+        "tool call: get_call_stats({})",
+        "tool result: get_call_stats: The call has run for 1 minute 40 seconds. Agents that spoke: classifier, tour. Voice providers: classifier on OpenAI, tour on Google Gemini.",
+        "agent: We've been talking for about a minute and forty seconds. The classifier agent spoke first, on OpenAI, and now it's me, the tour agent, on Google Gemini.",
+        "caller: And how do you know about his work?",
+        "agent: I use a RAG search over his writing, so my answers come from what he wrote.",
+        "caller: Cool. That's all I wanted.",
+        "tool call: end_call({})",
+        "tool result: end_call: Say one short goodbye line now, for example: \"Thanks for calling. Goodbye.\" Say nothing after it. The call ends when you stop speaking.",
+        "agent: Thanks for calling. Goodbye."
+      ]
+    },
+    {
+      "id": "named-rule-name-asked-twice",
+      "about": "A fault that a rule names: the contact agent asks for the name again after identify_caller settled it (name_asked_once).",
+      "kind": "",
+      "failed": [
+        "name_asked_once"
+      ],
+      "visited": [
+        "classifier",
+        "contact"
+      ],
+      "lines": [
+        "agent: This is {owner}'s AI business card. I remember callers, so first: who am I speaking with?",
+        "caller: Hi, Bruno here.",
+        "tool call: identify_caller({\"name\":\"Bruno\"})",
+        "tool result: identify_caller: Greet Bruno by name, and ask what they would like to do. Who the caller is is now settled for the whole call. No agent asks for their name again, or asks them to confirm it.",
+        "agent: Thanks, Bruno. Do you have a project or a role in mind, or would you like to look around first?",
+        "caller: I want to leave a message about a data migration.",
+        "agent: Let me bring in the right agent for that.",
+        "tool call: transfer_to_contact({})",
+        "tool result: transfer_to_contact: Handed off to the contact agent. You are now the contact agent; continue the conversation.",
+        "agent: Hi, I'm the contact agent, running on OpenAI. Can I get your name first?",
+        "caller: Bruno. I said that already.",
+        "agent: Sorry about that, Bruno. What's the data migration?",
+        "caller: We're moving an old inventory database to Postgres and need help with it.",
+        "agent: So you want {owner} to follow up about moving your old inventory database to Postgres. Is that right?",
+        "caller: Yes.",
+        "tool call: save_lead({\"name\":\"Bruno\",\"need\":\"Help moving an old inventory database to Postgres.\"})",
+        "tool result: save_lead: Lead saved as record 58 and emailed to the owner. The owner can reach the caller on the number they are calling from. Next, in this same turn: tell the caller, in one sentence, that {owner} has their message and will follow up. Then ask if there is anything else. If they say no or say goodbye, call end_call. Do not call request_owner_transfer, and do not offer a transfer: the caller chose to leave a message.",
+        "agent: {owner} has your message and will follow up. Anything else?",
+        "caller: No, that's all. Thanks.",
+        "tool call: end_call({})",
+        "tool result: end_call: Say one short goodbye line now, for example: \"Thanks for calling. Goodbye.\" Say nothing after it. The call ends when you stop speaking.",
+        "agent: Thanks for calling. Goodbye."
+      ]
+    }
+  ]
+}

@@ -1,9 +1,11 @@
 """Returning-caller memory: the call log, the name check, what a prompt may see, "forget me", and the end-of-call summary."""
 
+import json
+
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from ai_call_center.agents.specs import Welcome, companies_phrase, greeting_words
-from ai_call_center.callers import CallSummary, history_text, recall, summarize_call, transcript_lines
+from ai_call_center.callers import TRACE_RESULT, CallSummary, history_text, recall, summarize_call, trace_lines, transcript_lines
 from ai_call_center.graph.tools import forget, identify, send_warm_lead_at_call_end
 from ai_call_center.leads import Lead, now_iso
 from ai_call_center.names import same_person
@@ -283,6 +285,55 @@ def test_transcript_lines_skip_tools_and_developer_messages():
         AIMessage("Welcome."),
     ]
     assert transcript_lines(messages) == ["agent: Hi, what brings you to call?", "caller: I run a roofing company.", "agent: Welcome."]
+
+
+def test_trace_lines_keep_the_tool_calls_of_pipecat_messages():
+    messages = [
+        {"role": "developer", "content": "Greet the caller now."},
+        {"role": "assistant", "content": "Who am I speaking with?"},
+        {"role": "user", "content": [{"type": "text", "text": "This is Quentin."}]},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "t1", "type": "function", "function": {"name": "identify_caller", "arguments": '{"name": "Quentin"}'}}]},
+        {"role": "tool", "tool_call_id": "t1", "content": json.dumps("Greet Quentin by name.\nWho the caller is is now settled.")},
+        # An agent message with text and a tool call gives both lines, the text first.
+        {"role": "assistant", "content": "One moment.", "tool_calls": [{"id": "t2", "type": "function", "function": {"name": "transfer_to_contact", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "t2", "content": "x" * 400},
+        {"role": "tool", "tool_call_id": "unknown", "content": json.dumps({"ok": True})},
+    ]
+    lines = trace_lines(messages)
+    assert lines[:6] == [
+        "agent: Who am I speaking with?",
+        "caller: This is Quentin.",
+        'tool call: identify_caller({"name":"Quentin"})',
+        "tool result: identify_caller: Greet Quentin by name. Who the caller is is now settled.",
+        "agent: One moment.",
+        "tool call: transfer_to_contact({})",
+    ]
+    assert lines[6] == f"tool result: transfer_to_contact: {'x' * TRACE_RESULT} ..."  # one line, cut
+    assert lines[7] == 'tool result: {"ok":true}'  # no name: the trace does not hold the call
+    assert len(lines) == 8
+
+
+def test_trace_lines_keep_the_tool_calls_of_langchain_messages():
+    messages = [
+        HumanMessage("[The call connects. Greet the caller.]"),
+        AIMessage("Who am I speaking with?"),
+        HumanMessage("Yara here."),
+        tool_call("save_lead", call_id="c1", name="Yara", need="A booking app."),
+        ToolMessage(content="Lead saved as record 4.", tool_call_id="c1"),
+        AIMessage(content="Saved.", tool_calls=[{"name": "end_call", "args": {}, "id": "c2", "type": "tool_call"}]),
+        ToolMessage(content="Say goodbye.", tool_call_id="c2", name="end_call"),
+    ]
+    assert trace_lines(messages) == [
+        "agent: Who am I speaking with?",
+        "caller: Yara here.",
+        'tool call: save_lead({"name":"Yara","need":"A booking app."})',
+        "tool result: save_lead: Lead saved as record 4.",
+        "agent: Saved.",
+        "tool call: end_call({})",
+        "tool result: end_call: Say goodbye.",
+    ]
+    # The transcript for the grader stays as it was: no tool line.
+    assert transcript_lines(messages) == ["agent: Who am I speaking with?", "caller: Yara here."]
 
 
 async def test_summarize_call_parses_the_model_json():

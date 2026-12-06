@@ -1,11 +1,13 @@
 # The queue of GitHub issues: from a caller's feedback to a job that works on it. Nobody starts it by hand.
 #
 # The phone server opens an issue for a fault that a caller reported, and for a feature that a caller asked
-# for (src/ai_call_center/feedback.py). This workflow reads each open issue and its labels, and does what is
-# still open to do (src/ai_call_center/issue_queue.py):
+# for (src/ai_call_center/feedback.py). It also opens an issue for an unnamed fault: a fault that no rule names,
+# which a model found in the call traces of several calls (src/ai_call_center/unnamed_faults.py). This workflow
+# reads each open issue and its labels, and does what is still open to do (src/ai_call_center/issue_queue.py):
 #
 #   a new fault (`caller-fault`)   starts the triage agent (triage.yml). It answers with one label:
 #                                  `auto-fix`, `auto-build`, `needs-owner` or `not-actionable`.
+#   a new `unnamed-fault`          starts the triage agent too, with the same four labels.
 #   a new idea (`caller-idea`)     gets the label `needs-owner`. A feature is the owner's decision: no agent is asked.
 #   `auto-fix`                     starts the fix job (improve.yml, scope prompts). It can change a prompt or a word list.
 #   `auto-build`                   starts the build job (improve.yml, scope code). It can change the code of the phone line.
@@ -68,6 +70,7 @@ jobs:
           enable-cache: false # a secret or a write permission: no cache, because other code can write an entry
       - run: uv sync --frozen
 
+      # The labels of the queue, and `unnamed-fault`: the label that the server sets when it opens the issue of an unnamed fault.
       - name: Make the labels of the queue
         run: |
           set -euo pipefail

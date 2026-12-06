@@ -181,6 +181,77 @@ def transcript_lines(messages: list[Any]) -> list[str]:
     return lines
 
 
+TRACE_RESULT = 300  # characters of one tool result in a call trace
+
+
+def _plain_text(content: Any) -> str:
+    """The text of a message on one line: a string, or the text parts of a list."""
+    if isinstance(content, list):
+        content = " ".join(part.get("text", "") for part in content if isinstance(part, dict) and part.get("type") in {"text", "input_text", "output_text"})
+    return " ".join(str(content or "").split())
+
+
+def _compact(value: Any) -> str:
+    """Tool arguments as compact JSON. Pipecat keeps them as JSON text, LangChain as a dict."""
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return " ".join(value.split())
+    return json.dumps(value if value is not None else {}, ensure_ascii=False, separators=(",", ":"))
+
+
+def _result_text(content: Any) -> str:
+    """A tool result on one line. Pipecat keeps a result as JSON text: a sentence in it stays a sentence."""
+    text = _plain_text(content)
+    try:
+        value = json.loads(text)
+    except ValueError:
+        return text
+    return " ".join(value.split()) if isinstance(value, str) else json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def trace_lines(messages: list[Any]) -> list[str]:
+    """The call trace: the 'caller:' / 'agent:' lines of `transcript_lines`, in order, with the tool traffic between them.
+
+    Each tool call of an agent gives "tool call: <name>(<arguments as compact JSON>)". Each tool result gives
+    "tool result: <name>: <text>", on one line and cut to TRACE_RESULT characters; the name is left out when
+    the trace does not hold it. An agent message with tool calls and text gives its text line first.
+    It reads Pipecat (OpenAI) dict messages and LangChain messages. `transcript_lines` stays as it is: the grader reads it."""
+    lines: list[str] = []
+    names: dict[str, str] = {}  # the id of a tool call -> the name of its tool
+    for msg in messages:
+        if isinstance(msg, dict):
+            role, content, call_id, name = msg.get("role"), msg.get("content"), msg.get("tool_call_id"), msg.get("name")
+            calls = []
+            for call in msg.get("tool_calls") or []:
+                function = call.get("function") if isinstance(call, dict) and isinstance(call.get("function"), dict) else {}
+                calls.append((call.get("id") if isinstance(call, dict) else None, function.get("name"), function.get("arguments")))
+        else:  # a LangChain message
+            role = getattr(msg, "type", None)
+            role = {"human": "user", "ai": "assistant"}.get(role, role)
+            content, call_id, name = getattr(msg, "content", None), getattr(msg, "tool_call_id", None), getattr(msg, "name", None)
+            calls = [(call.get("id"), call.get("name"), call.get("args")) for call in getattr(msg, "tool_calls", None) or [] if isinstance(call, dict)]
+        if role == "tool":
+            tool = name or names.get(str(call_id), "")
+            text = _result_text(content)
+            if len(text) > TRACE_RESULT:
+                text = text[:TRACE_RESULT].rstrip() + " ..."
+            lines.append(f"tool result: {tool}: {text}" if tool else f"tool result: {text}")
+            continue
+        if role not in {"user", "assistant"}:
+            continue
+        text = _plain_text(content)
+        if text and not text.startswith("["):
+            lines.append(f"{'caller' if role == 'user' else 'agent'}: {text}")
+        if role == "assistant":
+            for ident, tool, arguments in calls:
+                if ident:
+                    names[str(ident)] = str(tool or "")
+                lines.append(f"tool call: {tool or '?'}({_compact(arguments)})")
+    return lines
+
+
 SUMMARY_PROMPT = """Below is the transcript of a phone call to an AI assistant line.
 Write a JSON object with these keys:
 - "summary": at most 40 words in total, in one or two short sentences: what the caller wanted, and how the call ended. Leave the specifics to "owner_note". Write it for the assistant that will take this caller's next call. Do not include email addresses or phone numbers.

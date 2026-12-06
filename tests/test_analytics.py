@@ -254,6 +254,37 @@ async def test_a_report_that_the_feedback_agent_filed_goes_to_the_feedback_step_
     assert len(calls) == 1  # a forgotten call is not graded, so nothing of it is filed
 
 
+async def test_the_end_of_a_call_gives_the_call_trace_to_the_unnamed_fault_step_and_forget_me_clears_its_sightings(tmp_path, ctx, monkeypatch):
+    from ai_call_center.unnamed_faults import Found, UnnamedFaultStore
+    from ai_call_center.voice import call_session
+
+    calls = []
+
+    async def report(settings, db, trace, **kwargs):
+        calls.append((trace, kwargs))
+        return []
+
+    monkeypatch.setattr(call_session, "report_unnamed_faults", report)
+    session = _session(tmp_path)
+    tool = [
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "t1", "type": "function", "function": {"name": "get_call_stats", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "t1", "content": '"The call has run for a minute."'},
+    ]
+    await session._record_analytics(ctx, _stats(), [*MESSAGES, *tool], visited=["classifier", "tour"], outcome=MESSAGE, summary_tries=1)
+    [(trace, kwargs)] = calls
+    assert trace[-2:] == ["tool call: get_call_stats({})", "tool result: get_call_stats: The call has run for a minute."]
+    assert (kwargs["call_id"], kwargs["version"], kwargs["test"], kwargs["agents"], kwargs["failed"], kwargs["model"]) == ("v2:phone-call", "gh-abc123", False, ["classifier", "tour"], [], None)
+    assert kwargs["specs"] is session.specs
+    # A record from before a transfer that came back: "forget me" on the call after it removes its sightings too.
+    store = UnnamedFaultStore(session.settings.leads_db)
+    fault = store.add(Found(title="A fault of the earlier part", happened="x"), day="2026-12-03")
+    store.sight(fault, "v2:phone-call", day="2026-12-03")
+    ctx.forgotten = True
+    await session._record_analytics(ctx, _stats(), MESSAGES, visited=["classifier"], outcome=NO_OUTCOME, summary_tries=0)
+    assert len(calls) == 1 and store.fault(fault) is None
+    store.close()
+
+
 async def test_a_failure_in_the_analytics_does_not_stop_the_end_of_a_call(tmp_path, ctx):
     session = _session(tmp_path)
     await session._record_analytics(ctx, object(), MESSAGES, visited=["classifier"], outcome=NO_OUTCOME, summary_tries=0)  # type: ignore[arg-type]
