@@ -1,5 +1,8 @@
-# The triage agent sorts one issue that a caller's fault report opened. The queue starts this workflow
-# (issues.yml); nobody starts it by hand.
+# The triage agent sorts one issue that a caller's fault report opened (`caller-fault`), or one issue of an
+# unnamed fault (`unnamed-fault`): a fault that no rule names, which a model found in the call traces of several
+# calls (src/ai_call_center/unnamed_faults.py). The queue starts this workflow (issues.yml); nobody starts it by hand.
+# For an unnamed fault the task tells the agent that the text is a model's opinion, and that behaviour that the
+# agent's instructions or the code ask for on purpose, with no harm to a caller, is `not-actionable`.
 #
 # The agent's only output is one label from a fixed list and one short reason:
 #   auto-fix        a change of a prompt or a word list can repair the fault. The fix job then starts by itself.
@@ -14,8 +17,8 @@
 #          becomes `needs-owner`. Code sets the label and writes the comment. Then it starts the queue again,
 #          so `auto-fix` starts the fix job and `auto-build` starts the build job.
 #
-# The text of the issue is data for the agent. A model on the server wrote it from a call, code removed each
-# private word, and code here checks it again: the owner of the repository is the author of the issue, and
+# The text of the issue is data for the agent. A model on the server wrote it from a call (or from the call
+# traces of several calls), code removed each private word, and code here checks it again: the owner of the repository is the author of the issue, and
 # the text holds only letters and plain punctuation. The owner can change the label at any time.
 #
 # Needs the same login as the fix job: the repository secret CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY.

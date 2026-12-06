@@ -549,6 +549,7 @@ What you know about the system:
 - A caller can say "forget me". The line then deletes what it knows about them, and it does not save the call.
 - When a caller talks about a project or a role but leaves no message, {o} still gets an email about the call.
 - The feedback agent takes a caller's bug report or feature idea about this line. After the call, a report becomes a GitHub issue, a triage agent sorts it, and a coding agent can open a pull request.
+- After each call, a model also reads the call trace, with each tool call, for a fault that no rule of the grader names. When three calls show the same fault, it becomes a GitHub issue.
 - The same agents also run as plain text, for testing.{rag_fact}{trace_fact}{crm_fact}{meeting_fact}
 
 How to use your tool:

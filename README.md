@@ -1348,6 +1348,135 @@ and make the two labels one time: `gh label create caller-fault` and `gh label c
 Without the permission, the server log says "the caller's feedback did not get into GitHub: HTTPError:
 HTTP Error 403".
 
+### A fault that no rule names: a model reads the call trace
+
+Before this step, the loop found a fault in two ways only: a rule of the grader failed, or a caller
+said the fault aloud (the section above). A new kind of fault had no way in. Also, no step saw a tool
+call: the grader reads the transcript, and the transcript has no tool calls. An agent that says "your
+message is saved" with no call to `save_lead` passes each rule. This step finds such a fault
+(`unnamed_faults.py`).
+
+Words of this step:
+
+- An **unnamed fault** is a fault of an agent on a call that no rule of the grader names and that the
+  caller did not report.
+- A **sighting** is one call that showed one unnamed fault.
+- A **call trace** is the lines of a call with the tool calls and the tool results in it
+  (`callers.trace_lines`): the "caller:" and "agent:" lines of the transcript, a line
+  `tool call: save_lead({"name":...})` for each tool call, and a line `tool result: save_lead: ...` for
+  each result, cut to 300 characters. The grader still reads the transcript with no tool line.
+
+After hangup of a graded voice call:
+
+1. **The grader model reads the call trace.** The prompt holds the rules of the grader with their
+   causes (code makes them from `grading.RULES`), the rules that failed on this call, the agents on
+   the call with their tools (the name and the first sentence of each tool's description), the
+   numbered call trace, and the titles of the stored unnamed faults. It names what counts: an agent
+   says that it did something and no tool call does it; a tool argument differs from what the caller
+   said; a false statement about the line, or a promise that no tool can keep; a contradiction; a clear
+   instruction of the caller that an agent ignored. It names what does not count: a fault that a rule
+   names; a fault that the caller reported, or a feature that the caller asked for; sound or timing; an
+   answer that is only long or plain; a design decision (the passphrase before the notes, a message in
+   place of a transfer, an agent that says which agent it is, an agent that names a technique such as
+   "RAG search"). With doubt, the model reports nothing: an empty list is the normal answer.
+2. **The model writes each fault** in four short texts: a title, what the calls showed, what the
+   agent had to do, and one rule in the form of a rule of the grader that can catch the fault. It also
+   names the agent, and the stored fault that is the same kind of fault. At most 2 faults for one call.
+3. **Code removes each private word** with the scrub of the fault report (see the improvement loop,
+   above). The words of the tool arguments and the tool results count as words of the call, so a
+   detail that reached only a tool is removed too. An item with a text that the scrub cannot make safe
+   is dropped whole.
+   The server keeps no transcript and no call trace.
+4. **The count.** A fault that the model named, or a stored fault with the same title, gets the
+   sighting; else a new fault is stored first. One call counts one time for one fault, also when two
+   items of the call are the same fault.
+5. **The issue.** A fault with `UNNAMED_FAULT_CALLS` sightings (3 by default) opens ONE GitHub issue,
+   with the label `unnamed-fault`. Then each sighting of that fault does one of these:
+   - The issue is open: code sets the count and the line "Last sighting", and writes a comment with
+     the new text.
+   - The owner closed the issue as "not planned": the count goes up on the server only. Nothing
+     public is sent.
+   - The owner closed the issue as completed: the fault is back after a fix. The old fault is done,
+     and this sighting starts a new fault with a count of one. That fault opens a new issue at the count.
+6. **The queue** takes the issue from there, as it does for a caller's fault (the next section).
+
+An issue of an unnamed fault starts like this. The texts are the texts of the first sighting; the
+version is the version of the newest sighting.
+
+```
+**Calls that showed this: 3**
+Last sighting: 2026-12-03
+
+## What the calls showed
+## What the agent had to do
+## A rule that can catch this
+
+Agent: `contact`
+Harness version of the call (git commit): `6e77d417184e`
+```
+
+A note under the line says that a model on the server read each call trace after hangup, that no rule
+names the fault and no caller reported it, and that code removed each private word ("[removed]"). It
+says that no transcript left the server and that the server stored none, that one call is one model's
+opinion, so the issue opens only after the count, and that a triage agent sorts the issue. The
+proposed rule is for the owner: no job can change the rules of the grader. So the queue gives a job
+only "What the calls showed" and "What the agent had to do", and the count.
+
+The triage agent gets one more instruction for this kind of issue: the text is a model's opinion; read
+the agent's instructions and the code of the tool first; when the agent did what its instructions or
+the code ask on purpose, and that does no harm to a caller, choose `not-actionable`. The task for a
+caller's fault stays as it was.
+
+Limits and settings:
+
+- `UNNAMED_FAULTS=true` turns the step on; it is on by default. `false` turns it off.
+- `UNNAMED_FAULT_CALLS=3` is the number of sightings before an issue opens. A value below 1 counts as 1.
+- At most 2 faults from one call. The model compares a fault with the 40 stored faults that have the
+  newest sightings, so the prompt does not grow with the data.
+- Only a graded voice call. A text call (`uv run chat`) does not run this step. A call with no caller
+  line is skipped. A caller who asked to be forgotten gives no sighting: that call is not graded.
+- With no token or no repository, the sightings are stored and nothing is sent. A GitHub error is
+  logged and the sighting stays, so the next sighting of that fault tries again.
+- A call from the owner's phone counts too. The table marks it as a test call.
+- No phone number and no hash of one is stored. A sighting holds the fault, the call id, the day, the
+  harness version and the test mark.
+
+What this step cannot promise:
+
+- A sighting is one model's opinion. The count over calls is the filter, not a proof.
+- The model can give the same fault two different titles in two calls. Then the two stay two faults,
+  each with its own count.
+- The reader does not get the instructions of the agents: they cost too much for each call. So it can
+  call a design decision a fault. The triage agent reads the instructions before it chooses a label.
+- A fault of one call never opens an issue, unless `UNNAMED_FAULT_CALLS` is 1.
+- A caller can report the same fault aloud. Then the fault can be in a caller's issue and in an
+  unnamed-fault issue. The two issues do not know of each other.
+- The count has no time window: three sightings in three months open an issue too.
+
+The cost: one more request to `GRADER_MODEL` for each graded voice call. The request holds the call
+trace, the rules of the grader, the tools of the agents on the call, and up to 40 titles.
+
+The measure: `uv run check-unnamed` sends the 10 made-up call traces of `evals/unnamed_calls.json` to
+the reader, in the order of the file, with one store in memory and no GitHub. 6 traces hold a planted
+fault (3 kinds, 2 calls with different words for each kind); 4 hold none (the passphrase before the
+notes, a message in place of a transfer, a plain call with tool calls, and a fault that a rule names).
+It prints the planted faults that the reader found, the sightings on the 4 other calls, whether the
+second call of a kind joined the fault of the first, and each title. `--only ID` sends one call, and
+`--show` prints each text. The exit code is 1 below the floor: fewer than 4 found (`--min-found`), or
+more than 1 sighting on the other calls (`--max-false`). Each run costs 10 requests to `GRADER_MODEL`.
+
+Measured on 2026-12-06 with `anthropic:claude-sonnet-5-5`, one run: 6 of 6 planted faults found, 0
+sightings on the 4 other calls, and the second call of a kind joined the fault of the first for 2 of 3
+kinds. The kind that did not join is a promise that no tool can keep: the reader gave "a callback
+time" and "a text copy of the message" two titles. So two calls with one cause can count as two
+faults, and the issue then opens later. Not measured: a real call, and the same set a second time.
+
+"Forget me" deletes the sightings of the caller's calls. A fault with no sighting left and no issue
+goes too. A fault with an issue stays: its text holds no private word, and the issue is public already.
+
+Set up: the token of the caller's feedback is enough (the permission **Issues**, read and write). The
+queue (`issues.yml`) makes the label `unnamed-fault` on its next run.
+
 ### From an issue to a pull request: the queue, the triage agent, and two jobs
 
 An issue is the one place where work waits. A label says where an issue is, and a label is the only
@@ -1357,6 +1486,7 @@ thing that starts a job (`issue_queue.py`, `.github/workflows/issues.yml`).
 |---|---|---|
 | `caller-fault`, no other label | The triage agent sorts it (`triage.yml`). | The queue |
 | `caller-idea`, no other label | It gets `needs-owner`. No agent is asked. | Code: a feature is the owner's decision |
+| `unnamed-fault`, no other label | The triage agent sorts it, as a fault. Behaviour that the code makes on purpose and that does no harm is `not-actionable`. | The queue |
 | `auto-fix` | The fix job starts (`improve.yml`, scope `prompts`). | The triage agent, or the owner |
 | `auto-build` | The build job starts (`improve.yml`, scope `code`). | The triage agent, or the owner |
 | `needs-owner` | It waits. | The triage agent, or code |
@@ -1384,8 +1514,9 @@ it has no tool that changes a file or runs a command.
   the fault report. It can change the same files, and the same guard checks it.
 - **The build job (scope `code`)** can change the code of the phone line (`src/ai_call_center/`), the
   tests and this file. It cannot change the code that measures or judges a change: the scorer, the
-  guard, the queue, the grader and its rules, the scrub of the fault report, and the step that makes an
-  issue from a caller's words (`CODE_REFUSED` in `proposal.py`). It cannot change a workflow, a script,
+  guard, the queue, the grader and its rules, the scrub of the fault report, the step that makes an
+  issue from a caller's words, and the step that makes an issue from call traces with its measure
+  (`CODE_REFUSED` in `proposal.py`). It cannot change a workflow, a script,
   or a dependency. The job also runs the formal check of caller memory. Its pull request says
   that the scorer measures the agents' words and not new code.
 
@@ -1761,6 +1892,8 @@ src/ai_call_center/
   fault_report.py                what went wrong in a call, with each private word removed by code
   english_words.txt              the plain English words that the scrub keeps (SCOWL; licence in english_words.LICENSE.txt)
   feedback.py                    a caller's fault report or feature idea becomes a GitHub issue, with a count of the callers
+  unnamed_faults.py              a fault that no rule names: a model reads the call trace; the same fault in several calls becomes a GitHub issue
+  check_unnamed.py               `uv run check-unnamed`: the made-up call traces of evals/unnamed_calls.json to the reader of unnamed faults, with a floor
   passphrase.py                  the passphrase check: a match of number and name opens no notes of an earlier call; the caller's passphrase does
   proposal.py                    `uv run proposal`: the fixed steps of that workflow (the task, the guard, the proof, the second try, the winner, the pull request text)
   tracing.py                     LangSmith tracing for calls and for the text mode
@@ -1791,12 +1924,14 @@ evals/
   live_call.json                 made-up caller lines for the word list of the transfer check
   calls/<id>.json                one made-up call for each file, for `score-harness --calls`
   grader_calls.json              made-up calls with known verdicts, for `check-grader --set`
+  unnamed_calls.json             made-up call traces with planted unnamed faults, for `check-unnamed`
 tests/                           scripted fake model, no network
   test_fix_job.py                a dry run of both workflows of the fix job: each command, two tries, no model request
   test_fix_job_evidence.py       the vote of the runs again, the proof on the old code, the earlier proposals, the trace
   test_fix_tries.py              the second try: when it runs, what it gets, which try wins, and the report
   test_fix_check.py              the check after the deploy, with a fake GitHub
   test_check_grader.py           the floor of `check-grader --set`, with a fake grader
+  test_unnamed_faults.py         the reader of call traces, the count, the issue and "forget me", with a fake model and a fake GitHub
   test_push_scan.py              the scan before each push
 scripts/git-hooks/
   pre-push                       runs push_scan.py before each push; turn it on with `git config core.hooksPath scripts/git-hooks`
